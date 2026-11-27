@@ -1,0 +1,327 @@
+export type AustralianCity = "Sydney" | "Melbourne";
+export type CityFilter = "All Australia" | AustralianCity;
+export type AustralianState = "NSW" | "VIC";
+
+export type DietaryTag =
+  | "Vegetarian"
+  | "Vegan"
+  | "Gluten-Free"
+  | "Halal"
+  | "Dairy-Free"
+  | "Nut-Free";
+
+export type MenuCategory =
+  | "Starters"
+  | "Signature Mains"
+  | "Curries & Bowls"
+  | "Breads & Sides"
+  | "Desserts & Drinks";
+
+export type SpiceLevel = 0 | 1 | 2 | 3;
+
+export type OrderChannel =
+  | "Dine-In"
+  | "Direct Pickup"
+  | "BottomUp Direct"
+  | "UberEats"
+  | "DoorDash"
+  | "Menulog";
+
+export type PartnerPlatform =
+  | "BottomUp Direct"
+  | "UberEats"
+  | "DoorDash"
+  | "Menulog";
+
+export type PlateIllustration =
+  | "daal-makhni"
+  | "butter-chicken"
+  | "curry-laksa"
+  | "chicken-parmigiana"
+  | "birria-tacos"
+  | "garlic-cheese-naan"
+  | "paneer-tikka"
+  | "char-kway-teow"
+  | "lamb-curry"
+  | "street-snacks";
+
+export type ParadoxBadgeType =
+  | "hidden-gem"
+  | "standout"
+  | "overhyped-trap"
+  | "consistent";
+
+export interface ParadoxMetrics {
+  dishRating: number;
+  venueRating: number;
+  delta: number;
+  absDelta: number;
+  badgeType: ParadoxBadgeType;
+  badgeLabel: string;
+  shortDeltaText: string;
+  explanation: string;
+}
+
+export interface Restaurant {
+  id: string;
+  slug: string;
+  name: string;
+  suburb: string;
+  city: AustralianCity;
+  state: AustralianState;
+  postcode: string;
+  address: string;
+  lat: number;
+  lng: number;
+  cuisineTypes: string[];
+  venueRating: number;
+  venueReviewCount: number;
+  priceTier: 1 | 2 | 3 | 4;
+  heroGradient: string;
+  signatureStory: string;
+  directOrderAvailable: boolean;
+  prepTimeMinutes: number;
+  minimumDirectOrderAud: number;
+  directDeliveryFlatFeeAud: number;
+  abn: string;
+}
+
+export interface MenuItem {
+  id: string;
+  restaurantId: string;
+  canonicalDishSlug: string;
+  canonicalDishName: string;
+  name: string;
+  description: string;
+  category: MenuCategory;
+  basePriceAud: number;
+  dishRating: number;
+  reviewCount: number;
+  tasteAvg: number;
+  portionAvg: number;
+  valueAvg: number;
+  spiceAccuracyAvg: number;
+  spiceLevel: SpiceLevel;
+  dietaryTags: DietaryTag[];
+  topSentimentTags: string[];
+  constructiveTags: string[];
+  isAvailable: boolean;
+  prepTimeMinutes: number;
+  plateIllustration: PlateIllustration;
+  imageUrl?: string;
+}
+
+export interface DishReview {
+  id: string;
+  menuItemId: string;
+  restaurantId: string;
+  reviewerName: string;
+  reviewerHandle: string;
+  avatarInitials: string;
+  rating: number;
+  tasteScore: number;
+  portionScore: number;
+  valueScore: number;
+  spiceAccuracyScore: number;
+  selectedTags: string[];
+  comment: string;
+  orderedVia: OrderChannel;
+  verifiedOrder: boolean;
+  helpfulCount: number;
+  createdAt: string;
+}
+
+export interface PartnerListing {
+  id: string;
+  menuItemId: string;
+  restaurantId: string;
+  platform: PartnerPlatform;
+  listedPriceAud: number;
+  serviceFeePct: number;
+  deliveryFeeAud: number;
+  smallOrderFeeAud: number;
+  minBasketAud: number;
+  estimatedEtaMinutes: number;
+  deepLinkUrl: string;
+  promoNote?: string;
+}
+
+export interface LandedCostBreakdown {
+  platform: PartnerPlatform;
+  quantity: number;
+  unitListedPriceAud: number;
+  subtotalAud: number;
+  serviceFeeAud: number;
+  deliveryFeeAud: number;
+  smallOrderFeeAud: number;
+  totalLandedAud: number;
+  deltaVsDirectAud: number;
+  savingsPctVsHighest: number;
+  deepLinkUrl: string;
+  estimatedEtaMinutes: number;
+  promoNote?: string;
+}
+
+export interface RecipeIngredient {
+  item: string;
+  amount: string;
+  essential?: boolean;
+}
+
+export interface RecipeVideo {
+  id: string;
+  canonicalDishSlug: string;
+  canonicalDishName: string;
+  menuItemId?: string;
+  restaurantId?: string;
+  creatorName: string;
+  creatorHandle: string;
+  creatorRole: string;
+  creatorType: "Chef" | "Home Cook" | "Foodie Creator";
+  title: string;
+  durationSeconds: number;
+  difficulty: "Easy Weeknight" | "Weekend Project" | "Masterclass";
+  prepTimeMinutes: number;
+  cookTimeMinutes: number;
+  servings: number;
+  hookLine: string;
+  ingredients: RecipeIngredient[];
+  steps: string[];
+  chefSecretTip: string;
+  videoPosterGradient: string;
+  likesCount: number;
+  viewsCount: number;
+  status: "approved" | "pending";
+  createdAt: string;
+}
+
+export interface DiagnosticAlert {
+  id: string;
+  restaurantId: string;
+  menuItemId: string;
+  severity: "critical" | "warning" | "opportunity";
+  title: string;
+  paradoxDelta: number;
+  peerBenchmarkRating5km: number;
+  peerCount5km: number;
+  topComplaintTags: string[];
+  rootCauseHypothesis: string;
+  recommendedFix: string;
+  estimatedMonthlyRevenueAtRiskAud: number;
+  resolved: boolean;
+  createdAt: string;
+}
+
+export interface WinBackCampaign {
+  id: string;
+  restaurantId: string;
+  menuItemId: string;
+  diagnosticAlertId?: string;
+  title: string;
+  chefNote: string;
+  discountPct: number;
+  promoCode: string;
+  targetCohortDescription: string;
+  targetedReviewerCount: number;
+  redemptionsCount: number;
+  status: "active" | "scheduled" | "completed";
+  launchedAt: string;
+}
+
+export interface DirectOrderLineItem {
+  menuItemId: string;
+  name: string;
+  quantity: number;
+  unitPriceAud: number;
+}
+
+export interface DirectOrderRecord {
+  id: string;
+  restaurantId: string;
+  customerName: string;
+  fulfillmentType: "Pickup" | "Direct Delivery";
+  items: DirectOrderLineItem[];
+  subtotalAud: number;
+  feeAud: number;
+  totalAud: number;
+  savedVsAggregatorAud: number;
+  createdAt: string;
+}
+
+export interface BottomUpDatabase {
+  restaurants: Restaurant[];
+  menuItems: MenuItem[];
+  dishReviews: DishReview[];
+  partnerListings: PartnerListing[];
+  recipeVideos: RecipeVideo[];
+  diagnosticAlerts: DiagnosticAlert[];
+  winBackCampaigns: WinBackCampaign[];
+  directOrders: DirectOrderRecord[];
+  lastUpdatedAt: string;
+}
+
+export interface CreateReviewInput {
+  menuItemId: string;
+  reviewerName: string;
+  rating: number;
+  tasteScore: number;
+  portionScore: number;
+  valueScore: number;
+  spiceAccuracyScore: number;
+  selectedTags: string[];
+  comment: string;
+  orderedVia: OrderChannel;
+}
+
+export interface CreateReviewResult {
+  review: DishReview;
+  updatedMenuItem: MenuItem;
+  previousDishRating: number;
+  newDishRating: number;
+  ratingShiftDelta: number;
+  previousReviewCount: number;
+  newReviewCount: number;
+  previousBadgeLabel: string;
+  newBadgeLabel: string;
+}
+
+export interface DishPeerBenchmarkEntry {
+  menuItem: MenuItem;
+  restaurant: Restaurant;
+  distanceKm: number;
+  paradox: ParadoxMetrics;
+  rankInRadius: number;
+}
+
+export interface Dish5kmBenchmarkSummary {
+  canonicalDishSlug: string;
+  canonicalDishName: string;
+  radiusKm: number;
+  peerCount: number;
+  peerAvgDishRating: number;
+  peerAvgPriceAud: number;
+  targetRank: number;
+  peers: DishPeerBenchmarkEntry[];
+}
+
+export const POSITIVE_SENTIMENT_TAGS = [
+  "Authentic Smoky",
+  "Rich & Creamy",
+  "Generous Portion",
+  "Best Value",
+  "Balanced Spice",
+  "Crisp & Fresh",
+  "Slow-Cooked Depth",
+  "Must-Order Signature",
+] as const;
+
+export const CONSTRUCTIVE_SENTIMENT_TAGS = [
+  "Watery Gravy",
+  "Lacks Smoke",
+  "Overpriced",
+  "Small Portion",
+  "Too Sweet",
+  "Inconsistent Spice",
+  "Soggy Texture",
+  "Rushed Simmer",
+] as const;

@@ -1,0 +1,345 @@
+-- ============================================================================
+-- BottomUp — Complete PostgreSQL Schema, Haversine Geo Functions & Triggers
+-- Australia-First Dish-Level Culinary Discovery, Smart Direct Ordering & B2B
+-- ============================================================================
+
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+
+-- ----------------------------------------------------------------------------
+-- 1. Core Tables
+-- ----------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS public.restaurants (
+  id TEXT PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  suburb TEXT NOT NULL,
+  city TEXT NOT NULL CHECK (city IN ('Sydney', 'Melbourne')),
+  state TEXT NOT NULL CHECK (state IN ('NSW', 'VIC')),
+  postcode TEXT NOT NULL,
+  address TEXT NOT NULL,
+  lat DOUBLE PRECISION NOT NULL,
+  lng DOUBLE PRECISION NOT NULL,
+  cuisine_types TEXT[] NOT NULL DEFAULT '{}',
+  venue_rating NUMERIC(2,1) NOT NULL CHECK (venue_rating >= 1.0 AND venue_rating <= 5.0),
+  venue_review_count INTEGER NOT NULL DEFAULT 0,
+  price_tier SMALLINT NOT NULL CHECK (price_tier BETWEEN 1 AND 4),
+  hero_gradient TEXT NOT NULL,
+  signature_story TEXT NOT NULL,
+  direct_order_available BOOLEAN NOT NULL DEFAULT TRUE,
+  prep_time_minutes INTEGER NOT NULL DEFAULT 25,
+  minimum_direct_order_aud NUMERIC(6,2) NOT NULL DEFAULT 20.00,
+  direct_delivery_flat_fee_aud NUMERIC(6,2) NOT NULL DEFAULT 3.90,
+  abn TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.menu_items (
+  id TEXT PRIMARY KEY,
+  restaurant_id TEXT NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  canonical_dish_slug TEXT NOT NULL,
+  canonical_dish_name TEXT NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN (
+    'Starters',
+    'Signature Mains',
+    'Curries & Bowls',
+    'Breads & Sides',
+    'Desserts & Drinks'
+  )),
+  base_price_aud NUMERIC(6,2) NOT NULL CHECK (base_price_aud >= 0),
+  dish_rating NUMERIC(2,1) NOT NULL DEFAULT 0.0,
+  review_count INTEGER NOT NULL DEFAULT 0,
+  taste_avg NUMERIC(2,1) NOT NULL DEFAULT 0.0,
+  portion_avg NUMERIC(2,1) NOT NULL DEFAULT 0.0,
+  value_avg NUMERIC(2,1) NOT NULL DEFAULT 0.0,
+  spice_accuracy_avg NUMERIC(2,1) NOT NULL DEFAULT 0.0,
+  spice_level SMALLINT NOT NULL DEFAULT 1 CHECK (spice_level BETWEEN 0 AND 3),
+  dietary_tags TEXT[] NOT NULL DEFAULT '{}',
+  top_sentiment_tags TEXT[] NOT NULL DEFAULT '{}',
+  constructive_tags TEXT[] NOT NULL DEFAULT '{}',
+  is_available BOOLEAN NOT NULL DEFAULT TRUE,
+  prep_time_minutes INTEGER NOT NULL DEFAULT 20,
+  plate_illustration TEXT NOT NULL DEFAULT 'curry-bowl',
+  image_url TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.dish_reviews (
+  id TEXT PRIMARY KEY DEFAULT ('rev_' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 12)),
+  menu_item_id TEXT NOT NULL REFERENCES public.menu_items(id) ON DELETE CASCADE,
+  restaurant_id TEXT NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  reviewer_name TEXT NOT NULL,
+  reviewer_handle TEXT NOT NULL,
+  avatar_initials TEXT NOT NULL,
+  rating SMALLINT NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  taste_score SMALLINT NOT NULL CHECK (taste_score BETWEEN 1 AND 5),
+  portion_score SMALLINT NOT NULL CHECK (portion_score BETWEEN 1 AND 5),
+  value_score SMALLINT NOT NULL CHECK (value_score BETWEEN 1 AND 5),
+  spice_accuracy_score SMALLINT NOT NULL CHECK (spice_accuracy_score BETWEEN 1 AND 5),
+  selected_tags TEXT[] NOT NULL DEFAULT '{}',
+  comment TEXT NOT NULL,
+  ordered_via TEXT NOT NULL CHECK (ordered_via IN (
+    'Dine-In',
+    'Direct Pickup',
+    'BottomUp Direct',
+    'UberEats',
+    'DoorDash',
+    'Menulog'
+  )),
+  verified_order BOOLEAN NOT NULL DEFAULT TRUE,
+  helpful_count INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Phase 2: Smart Cart, Direct Zero-Commission & Delivery Partner Price Transparency
+CREATE TABLE IF NOT EXISTS public.partner_listings (
+  id TEXT PRIMARY KEY,
+  menu_item_id TEXT NOT NULL REFERENCES public.menu_items(id) ON DELETE CASCADE,
+  restaurant_id TEXT NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  platform TEXT NOT NULL CHECK (platform IN ('BottomUp Direct', 'UberEats', 'DoorDash', 'Menulog')),
+  listed_price_aud NUMERIC(6,2) NOT NULL CHECK (listed_price_aud >= 0),
+  service_fee_pct NUMERIC(4,2) NOT NULL DEFAULT 0,
+  delivery_fee_aud NUMERIC(6,2) NOT NULL DEFAULT 0,
+  small_order_fee_aud NUMERIC(6,2) NOT NULL DEFAULT 0,
+  min_basket_aud NUMERIC(6,2) NOT NULL DEFAULT 15.00,
+  estimated_eta_minutes INTEGER NOT NULL DEFAULT 30,
+  deep_link_url TEXT NOT NULL,
+  promo_note TEXT,
+  UNIQUE (menu_item_id, platform)
+);
+
+CREATE TABLE IF NOT EXISTS public.direct_orders (
+  id TEXT PRIMARY KEY,
+  restaurant_id TEXT NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  customer_name TEXT NOT NULL,
+  fulfillment_type TEXT NOT NULL CHECK (fulfillment_type IN ('Pickup', 'Direct Delivery')),
+  items JSONB NOT NULL DEFAULT '[]'::jsonb,
+  subtotal_aud NUMERIC(8,2) NOT NULL,
+  fee_aud NUMERIC(6,2) NOT NULL DEFAULT 0,
+  total_aud NUMERIC(8,2) NOT NULL,
+  saved_vs_aggregator_aud NUMERIC(6,2) NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Phase 3: Cook It Yourself — Short-Form Culinary Video Companion
+CREATE TABLE IF NOT EXISTS public.recipe_videos (
+  id TEXT PRIMARY KEY,
+  canonical_dish_slug TEXT NOT NULL,
+  canonical_dish_name TEXT NOT NULL,
+  menu_item_id TEXT REFERENCES public.menu_items(id) ON DELETE SET NULL,
+  restaurant_id TEXT REFERENCES public.restaurants(id) ON DELETE SET NULL,
+  creator_name TEXT NOT NULL,
+  creator_handle TEXT NOT NULL,
+  creator_role TEXT NOT NULL,
+  creator_type TEXT NOT NULL CHECK (creator_type IN ('Chef', 'Home Cook', 'Foodie Creator')),
+  title TEXT NOT NULL,
+  duration_seconds INTEGER NOT NULL CHECK (duration_seconds BETWEEN 15 AND 180),
+  difficulty TEXT NOT NULL CHECK (difficulty IN ('Easy Weeknight', 'Weekend Project', 'Masterclass')),
+  prep_time_minutes INTEGER NOT NULL DEFAULT 15,
+  cook_time_minutes INTEGER NOT NULL DEFAULT 30,
+  servings SMALLINT NOT NULL DEFAULT 4,
+  hook_line TEXT NOT NULL,
+  ingredients JSONB NOT NULL DEFAULT '[]'::jsonb,
+  steps TEXT[] NOT NULL DEFAULT '{}',
+  chef_secret_tip TEXT NOT NULL,
+  video_poster_gradient TEXT NOT NULL,
+  likes_count INTEGER NOT NULL DEFAULT 0,
+  views_count INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'approved' CHECK (status IN ('approved', 'pending')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Phase 4: B2B Restaurant Owner Culinary Intelligence & Win-Back Campaigns
+CREATE TABLE IF NOT EXISTS public.diagnostic_alerts (
+  id TEXT PRIMARY KEY,
+  restaurant_id TEXT NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  menu_item_id TEXT NOT NULL REFERENCES public.menu_items(id) ON DELETE CASCADE,
+  severity TEXT NOT NULL CHECK (severity IN ('critical', 'warning', 'opportunity')),
+  title TEXT NOT NULL,
+  paradox_delta NUMERIC(3,1) NOT NULL,
+  peer_benchmark_rating_5km NUMERIC(2,1) NOT NULL,
+  peer_count_5km INTEGER NOT NULL DEFAULT 1,
+  top_complaint_tags TEXT[] NOT NULL DEFAULT '{}',
+  root_cause_hypothesis TEXT NOT NULL,
+  recommended_fix TEXT NOT NULL,
+  estimated_monthly_revenue_at_risk_aud NUMERIC(8,2) NOT NULL DEFAULT 0,
+  resolved BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.win_back_campaigns (
+  id TEXT PRIMARY KEY,
+  restaurant_id TEXT NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  menu_item_id TEXT NOT NULL REFERENCES public.menu_items(id) ON DELETE CASCADE,
+  diagnostic_alert_id TEXT REFERENCES public.diagnostic_alerts(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  chef_note TEXT NOT NULL,
+  discount_pct SMALLINT NOT NULL CHECK (discount_pct BETWEEN 5 AND 50),
+  promo_code TEXT NOT NULL,
+  target_cohort_description TEXT NOT NULL,
+  targeted_reviewer_count INTEGER NOT NULL DEFAULT 0,
+  redemptions_count INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'scheduled', 'completed')),
+  launched_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- ----------------------------------------------------------------------------
+-- 2. Indexes for Fast Dish Discovery & Geo Queries
+-- ----------------------------------------------------------------------------
+
+CREATE INDEX IF NOT EXISTS idx_restaurants_city ON public.restaurants(city);
+CREATE INDEX IF NOT EXISTS idx_menu_items_canonical_slug ON public.menu_items(canonical_dish_slug);
+CREATE INDEX IF NOT EXISTS idx_menu_items_restaurant_id ON public.menu_items(restaurant_id);
+CREATE INDEX IF NOT EXISTS idx_menu_items_dish_rating ON public.menu_items(dish_rating DESC);
+CREATE INDEX IF NOT EXISTS idx_dish_reviews_menu_item_id ON public.dish_reviews(menu_item_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_partner_listings_menu_item ON public.partner_listings(menu_item_id);
+CREATE INDEX IF NOT EXISTS idx_recipe_videos_canonical_slug ON public.recipe_videos(canonical_dish_slug);
+
+-- ----------------------------------------------------------------------------
+-- 3. Haversine Distance & 5km Dish Benchmark Functions
+-- ----------------------------------------------------------------------------
+
+CREATE OR REPLACE FUNCTION public.haversine_distance_km(
+  lat1 DOUBLE PRECISION,
+  lon1 DOUBLE PRECISION,
+  lat2 DOUBLE PRECISION,
+  lon2 DOUBLE PRECISION
+)
+RETURNS DOUBLE PRECISION
+LANGUAGE sql
+IMMUTABLE
+STRICT
+AS $$
+  SELECT 2.0 * 6371.0 * asin(
+    sqrt(
+      power(sin(radians((lat2 - lat1) / 2.0)), 2) +
+      cos(radians(lat1)) * cos(radians(lat2)) *
+      power(sin(radians((lon2 - lon1) / 2.0)), 2)
+    )
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.get_5km_dish_benchmarks(
+  target_canonical_slug TEXT,
+  origin_lat DOUBLE PRECISION,
+  origin_lng DOUBLE PRECISION,
+  radius_km DOUBLE PRECISION DEFAULT 5.0
+)
+RETURNS TABLE (
+  menu_item_id TEXT,
+  dish_name TEXT,
+  restaurant_id TEXT,
+  restaurant_name TEXT,
+  suburb TEXT,
+  dish_rating NUMERIC(2,1),
+  venue_rating NUMERIC(2,1),
+  paradox_delta NUMERIC(3,1),
+  base_price_aud NUMERIC(6,2),
+  distance_km NUMERIC(4,2)
+)
+LANGUAGE sql
+STABLE
+AS $$
+  SELECT
+    mi.id AS menu_item_id,
+    mi.name AS dish_name,
+    r.id AS restaurant_id,
+    r.name AS restaurant_name,
+    r.suburb,
+    mi.dish_rating,
+    r.venue_rating,
+    ROUND((mi.dish_rating - r.venue_rating)::numeric, 1) AS paradox_delta,
+    mi.base_price_aud,
+    ROUND(public.haversine_distance_km(origin_lat, origin_lng, r.lat, r.lng)::numeric, 2) AS distance_km
+  FROM public.menu_items mi
+  JOIN public.restaurants r ON r.id = mi.restaurant_id
+  WHERE mi.canonical_dish_slug = target_canonical_slug
+    AND public.haversine_distance_km(origin_lat, origin_lng, r.lat, r.lng) <= radius_km
+  ORDER BY mi.dish_rating DESC, distance_km ASC;
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 4. Automatic Dish Aggregate Trigger on Review Insert/Update/Delete
+-- ----------------------------------------------------------------------------
+
+CREATE OR REPLACE FUNCTION public.recalculate_menu_item_aggregates()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  target_item_id TEXT;
+BEGIN
+  target_item_id := COALESCE(NEW.menu_item_id, OLD.menu_item_id);
+
+  UPDATE public.menu_items mi
+  SET
+    dish_rating = COALESCE((
+      SELECT ROUND(AVG(rating)::numeric, 1)
+      FROM public.dish_reviews
+      WHERE menu_item_id = target_item_id
+    ), 0.0),
+    review_count = (
+      SELECT COUNT(*)
+      FROM public.dish_reviews
+      WHERE menu_item_id = target_item_id
+    ),
+    taste_avg = COALESCE((
+      SELECT ROUND(AVG(taste_score)::numeric, 1)
+      FROM public.dish_reviews
+      WHERE menu_item_id = target_item_id
+    ), 0.0),
+    portion_avg = COALESCE((
+      SELECT ROUND(AVG(portion_score)::numeric, 1)
+      FROM public.dish_reviews
+      WHERE menu_item_id = target_item_id
+    ), 0.0),
+    value_avg = COALESCE((
+      SELECT ROUND(AVG(value_score)::numeric, 1)
+      FROM public.dish_reviews
+      WHERE menu_item_id = target_item_id
+    ), 0.0),
+    spice_accuracy_avg = COALESCE((
+      SELECT ROUND(AVG(spice_accuracy_score)::numeric, 1)
+      FROM public.dish_reviews
+      WHERE menu_item_id = target_item_id
+    ), 0.0)
+  WHERE mi.id = target_item_id;
+
+  RETURN COALESCE(NEW, OLD);
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_recalculate_menu_item_aggregates ON public.dish_reviews;
+CREATE TRIGGER trg_recalculate_menu_item_aggregates
+AFTER INSERT OR UPDATE OR DELETE ON public.dish_reviews
+FOR EACH ROW
+EXECUTE FUNCTION public.recalculate_menu_item_aggregates();
+
+-- ----------------------------------------------------------------------------
+-- 5. Row Level Security (RLS) Policies
+-- ----------------------------------------------------------------------------
+
+ALTER TABLE public.restaurants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.menu_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.dish_reviews ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.partner_listings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.direct_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.recipe_videos ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.diagnostic_alerts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.win_back_campaigns ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Public read restaurants" ON public.restaurants FOR SELECT USING (true);
+CREATE POLICY "Public read menu_items" ON public.menu_items FOR SELECT USING (true);
+CREATE POLICY "Public read dish_reviews" ON public.dish_reviews FOR SELECT USING (true);
+CREATE POLICY "Public insert dish_reviews" ON public.dish_reviews FOR INSERT WITH CHECK (true);
+CREATE POLICY "Public update menu_items_aggregates" ON public.menu_items FOR UPDATE USING (true);
+CREATE POLICY "Public read partner_listings" ON public.partner_listings FOR SELECT USING (true);
+CREATE POLICY "Public read direct_orders" ON public.direct_orders FOR SELECT USING (true);
+CREATE POLICY "Public insert direct_orders" ON public.direct_orders FOR INSERT WITH CHECK (true);
+CREATE POLICY "Public read recipe_videos" ON public.recipe_videos FOR SELECT USING (true);
+CREATE POLICY "Public insert recipe_videos" ON public.recipe_videos FOR INSERT WITH CHECK (true);
+CREATE POLICY "Public read diagnostic_alerts" ON public.diagnostic_alerts FOR SELECT USING (true);
+CREATE POLICY "Public read win_back_campaigns" ON public.win_back_campaigns FOR SELECT USING (true);
+CREATE POLICY "Public insert win_back_campaigns" ON public.win_back_campaigns FOR INSERT WITH CHECK (true);

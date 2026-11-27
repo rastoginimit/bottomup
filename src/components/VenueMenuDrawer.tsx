@@ -1,0 +1,353 @@
+"use client";
+
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  Award,
+  Clock,
+  MapPin,
+  MessageSquarePlus,
+  Star,
+  X,
+} from "lucide-react";
+import { computeParadoxMetrics, formatAud } from "@/lib/domain-math";
+import { MenuCategory, MenuItem, Restaurant } from "@/types/domain";
+import { DishPlateVisual } from "@/components/DishPlateVisual";
+import { ParadoxBadge } from "@/components/ParadoxBadge";
+
+interface VenueMenuDrawerProps {
+  restaurant: Restaurant | null;
+  menuItems: MenuItem[];
+  onClose: () => void;
+  onInspectDish: (item: MenuItem) => void;
+}
+
+export function VenueMenuDrawer({
+  restaurant,
+  menuItems,
+  onClose,
+  onInspectDish,
+}: VenueMenuDrawerProps) {
+  const [categoryState, setCategoryState] = useState<{
+    venueId: string | undefined;
+    category: "All" | MenuCategory;
+  }>({
+    venueId: restaurant?.id,
+    category: "All",
+  });
+
+  const selectedCategory: "All" | MenuCategory =
+    categoryState.venueId === restaurant?.id ? categoryState.category : "All";
+
+  const setSelectedCategory = (next: "All" | MenuCategory) => {
+    setCategoryState({ venueId: restaurant?.id, category: next });
+  };
+
+  useEffect(() => {
+    if (!restaurant) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [restaurant, onClose]);
+
+  const venueItems = useMemo(() => {
+    if (!restaurant) return [];
+    return menuItems
+      .filter((i) => i.restaurantId === restaurant.id)
+      .sort((a, b) => b.dishRating - a.dishRating);
+  }, [restaurant, menuItems]);
+
+  const categories = useMemo(() => {
+    const present = Array.from(new Set(venueItems.map((i) => i.category)));
+    return present;
+  }, [venueItems]);
+
+  const visibleItems = useMemo(() => {
+    if (selectedCategory === "All") return venueItems;
+    return venueItems.filter((i) => i.category === selectedCategory);
+  }, [venueItems, selectedCategory]);
+
+  if (!restaurant) return null;
+
+  const mustOrderItems = venueItems.filter((item) => {
+    const p = computeParadoxMetrics(item.dishRating, restaurant.venueRating);
+    return (
+      item.dishRating >= 4.5 ||
+      p.badgeType === "hidden-gem" ||
+      p.badgeType === "standout"
+    );
+  });
+
+  const watchOutItems = venueItems.filter((item) => {
+    const p = computeParadoxMetrics(item.dishRating, restaurant.venueRating);
+    return p.badgeType === "overhyped-trap" || item.dishRating < 3.8;
+  });
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-stone-950/60 backdrop-blur-xs"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="venue-menu-drawer-title"
+    >
+      <div
+        className="relative flex h-full w-full max-w-3xl flex-col overflow-y-auto bg-[#FAF8F5] shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Hero Header */}
+        <div
+          className={`bg-gradient-to-br ${restaurant.heroGradient} px-6 py-6 text-white sm:px-8`}
+        >
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <div className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-300">
+                <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{restaurant.address}</span>
+              </div>
+              <h2
+                id="venue-menu-drawer-title"
+                className="mt-1.5 font-editorial text-2xl font-bold tracking-tight sm:text-3xl"
+              >
+                {restaurant.name}
+              </h2>
+              <p className="mt-2 max-w-xl text-xs leading-relaxed text-stone-200">
+                {restaurant.signatureStory}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close restaurant menu inspector"
+              className="rounded-xl bg-white/15 p-2 text-white hover:bg-white/25 transition-colors cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2.5 text-xs">
+            <span className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3 py-1.5 font-bold text-white border border-white/20 tabular-nums">
+              <Star
+                className="h-4 w-4 fill-amber-400 text-amber-400"
+                aria-hidden="true"
+              />
+              {restaurant.venueRating.toFixed(1)}★ Venue Overall (
+              {restaurant.venueReviewCount} Google/Venue ratings)
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-xl bg-black/30 px-3 py-1.5 text-stone-200 border border-white/10 tabular-nums">
+              <Clock className="h-3.5 w-3.5 text-amber-300" />~
+              {restaurant.prepTimeMinutes}m prep · ABN {restaurant.abn}
+            </span>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 p-5 sm:p-7 space-y-6">
+          {/* Menu Intelligence Summary */}
+          <section aria-label="Menu Intelligence Summary">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-stone-500 mb-3">
+              BottomUp Menu Intelligence · What to Order vs What to Avoid
+            </h3>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              {/* Must Order */}
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/75 p-4">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
+                  <Award className="h-4 w-4 text-emerald-700" />
+                  <span>
+                    🏆 Must-Order Signatures ({mustOrderItems.length})
+                  </span>
+                </div>
+                {mustOrderItems.length > 0 ? (
+                  <ul className="mt-2.5 space-y-1.5">
+                    {mustOrderItems.slice(0, 3).map((item) => (
+                      <li
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 text-xs"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onInspectDish(item)}
+                          className="truncate font-semibold text-stone-900 hover:text-emerald-800 hover:underline text-left cursor-pointer"
+                        >
+                          {item.name}
+                        </button>
+                        <span className="shrink-0 font-bold text-emerald-800 tabular-nums">
+                          {item.dishRating.toFixed(1)}★ ·{" "}
+                          {formatAud(item.basePriceAud)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-xs text-stone-600">
+                    Consistent plates across this menu — sort below by dish
+                    score.
+                  </p>
+                )}
+              </div>
+
+              {/* Watch Out / Below Venue Avg */}
+              <div className="rounded-2xl border border-rose-200 bg-rose-50/75 p-4">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-rose-900">
+                  <AlertTriangle className="h-4 w-4 text-rose-700" />
+                  <span>
+                    ⚠️ Dishes Below Venue Avg ({watchOutItems.length})
+                  </span>
+                </div>
+                {watchOutItems.length > 0 ? (
+                  <ul className="mt-2.5 space-y-1.5">
+                    {watchOutItems.map((item) => {
+                      const p = computeParadoxMetrics(
+                        item.dishRating,
+                        restaurant.venueRating
+                      );
+                      return (
+                        <li
+                          key={item.id}
+                          className="flex items-center justify-between gap-2 text-xs"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onInspectDish(item)}
+                            className="truncate font-semibold text-stone-900 hover:text-rose-800 hover:underline text-left cursor-pointer"
+                          >
+                            {item.name}
+                          </button>
+                          <span className="shrink-0 font-bold text-rose-800 tabular-nums">
+                            {item.dishRating.toFixed(1)}★ ({p.shortDeltaText})
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-xs text-stone-600">
+                    Zero dishes trail this venue&apos;s average by 0.5★ or more!
+                  </p>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* Category Tabs */}
+          <div className="flex flex-wrap items-center gap-1.5 border-b border-stone-200 pb-3">
+            <button
+              type="button"
+              onClick={() => setSelectedCategory("All")}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                selectedCategory === "All"
+                  ? "bg-stone-900 text-white"
+                  : "bg-white text-stone-700 border border-stone-200 hover:bg-stone-100"
+              }`}
+            >
+              All Dishes ({venueItems.length})
+            </button>
+            {categories.map((cat) => {
+              const count = venueItems.filter((i) => i.category === cat).length;
+              const active = selectedCategory === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? "bg-stone-900 text-white"
+                      : "bg-white text-stone-700 border border-stone-200 hover:bg-stone-100"
+                  }`}
+                >
+                  {cat} ({count})
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Full Categorized Dish List */}
+          <div className="space-y-3">
+            {visibleItems.map((item) => {
+              const paradox = computeParadoxMetrics(
+                item.dishRating,
+                restaurant.venueRating
+              );
+
+              return (
+                <div
+                  key={item.id}
+                  className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4 rounded-2xl border border-stone-200 bg-white p-4 shadow-2xs hover:border-stone-300 transition-all"
+                >
+                  <DishPlateVisual
+                    illustration={item.plateIllustration}
+                    dishName={item.name}
+                    imageUrl={item.imageUrl}
+                    compact
+                    className="h-24 w-full sm:w-28 shrink-0 rounded-xl"
+                  />
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-orange-800">
+                        {item.category}
+                      </span>
+                      <ParadoxBadge paradox={paradox} size="sm" />
+                    </div>
+
+                    <h4 className="mt-1 text-base font-bold text-stone-900">
+                      {item.name}
+                    </h4>
+
+                    <p className="mt-1 text-xs text-stone-600 line-clamp-2">
+                      {item.description}
+                    </p>
+
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-stone-600 tabular-nums">
+                      <span>Taste {item.tasteAvg.toFixed(1)}</span>
+                      <span>·</span>
+                      <span>Portion {item.portionAvg.toFixed(1)}</span>
+                      <span>·</span>
+                      <span>Value {item.valueAvg.toFixed(1)}</span>
+                      <span>·</span>
+                      <span>Spice {item.spiceAccuracyAvg.toFixed(1)}</span>
+                      {item.topSentimentTags.slice(0, 2).map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-md bg-stone-100 px-2 py-0.5 font-medium text-stone-700"
+                        >
+                          “{tag}”
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0 border-t sm:border-t-0 pt-3 sm:pt-0 border-stone-100">
+                    <div className="text-left sm:text-right tabular-nums">
+                      <div className="inline-flex items-center gap-1 text-lg font-extrabold text-stone-900">
+                        <Star className="h-4 w-4 fill-amber-500 text-amber-500" />
+                        {item.dishRating.toFixed(1)}
+                      </div>
+                      <div className="text-xs font-bold text-stone-700">
+                        {formatAud(item.basePriceAud)} · {item.reviewCount} rev
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => onInspectDish(item)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-3 py-2 text-xs font-semibold text-white hover:bg-orange-800 transition-colors cursor-pointer"
+                    >
+                      <MessageSquarePlus className="h-3.5 w-3.5 text-amber-300" />
+                      <span>Reviews & Rate</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
