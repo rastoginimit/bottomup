@@ -22,6 +22,7 @@ interface OrderHandoffModalProps {
   strategyTitle: string;
   onClose: () => void;
   onDirectOrderPlaced: (order: DirectOrderRecord) => void;
+  onClearOrderedItemsAndClose: (menuItemIds: string[]) => void;
 }
 
 export function OrderHandoffModal({
@@ -29,6 +30,7 @@ export function OrderHandoffModal({
   strategyTitle,
   onClose,
   onDirectOrderPlaced,
+  onClearOrderedItemsAndClose,
 }: OrderHandoffModalProps) {
   const [customerName, setCustomerName] = useState("Priya S.");
   const [checkedLineKeys, setCheckedLineKeys] = useState<
@@ -494,6 +496,40 @@ export function OrderHandoffModal({
               </section>
             );
           })}
+        </div>
+
+        {/* Sticky Modal Footer: Post-Order Cart Cleanup */}
+        <div className="border-t border-stone-200 bg-white px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs text-stone-600">
+            {Object.keys(directReceipts).length > 0 ||
+            Object.keys(openedTabsByLeg).length > 0
+              ? "Ready to clear these ordered dishes from your Smart Cart?"
+              : "You can keep items in Smart Cart or clear once ordered."}
+          </span>
+
+          <div className="flex items-center gap-2 ml-auto">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-stone-300 bg-[#FAF8F5] px-3.5 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 cursor-pointer"
+            >
+              Keep Cart & Close
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const allModalItemIds = legs.flatMap((leg) =>
+                  leg.lines.map((l) => l.menuItem.id)
+                );
+                onClearOrderedItemsAndClose(allModalItemIds);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-800 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-900 transition-colors cursor-pointer"
+            >
+              <CheckCircle2 className="h-4 w-4 text-emerald-200" />
+              <span>Done — Clear Ordered Items from Cart</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -8,6 +8,7 @@ import {
   roundToCents,
   roundToOneDecimal,
 } from "@/lib/domain-math";
+import { parseRecipeVideoUrl } from "@/lib/recipe-utils";
 import {
   readLocalJsonDb,
   resetLocalJsonDb,
@@ -17,11 +18,14 @@ import { getSupabaseClient, isSupabaseConfigured } from "@/lib/db/supabase-clien
 import {
   BottomUpDatabase,
   CreateDirectOrderInput,
+  CreateRecipeVideoInput,
   CreateReviewInput,
   CreateReviewResult,
   DirectOrderRecord,
   DishReview,
   OrderChannel,
+  RecipeFormatBadge,
+  RecipeVideo,
 } from "@/types/domain";
 
 const VALID_ORDER_CHANNELS = new Set<OrderChannel>([
@@ -63,14 +67,19 @@ export async function getDatabaseSnapshot(): Promise<BottomUpDatabase> {
     const supabase = getSupabaseClient();
     if (supabase) {
       try {
-        const [restaurantsRes, itemsRes, reviewsRes] = await Promise.all([
-          supabase.from("restaurants").select("*"),
-          supabase.from("menu_items").select("*"),
-          supabase
-            .from("dish_reviews")
-            .select("*")
-            .order("created_at", { ascending: false }),
-        ]);
+        const [restaurantsRes, itemsRes, reviewsRes, recipesRes] =
+          await Promise.all([
+            supabase.from("restaurants").select("*"),
+            supabase.from("menu_items").select("*"),
+            supabase
+              .from("dish_reviews")
+              .select("*")
+              .order("created_at", { ascending: false }),
+            supabase
+              .from("recipe_videos")
+              .select("*")
+              .order("created_at", { ascending: false }),
+          ]);
 
         if (
           !restaurantsRes.error &&
@@ -82,6 +91,43 @@ export async function getDatabaseSnapshot(): Promise<BottomUpDatabase> {
           const localFallback = await readLocalJsonDb();
           return {
             ...localFallback,
+            recipeVideos:
+              !recipesRes.error && recipesRes.data && recipesRes.data.length > 0
+                ? recipesRes.data.map((rv) => ({
+                    id: rv.id,
+                    canonicalDishSlug: rv.canonical_dish_slug,
+                    canonicalDishName: rv.canonical_dish_name,
+                    menuItemId: rv.menu_item_id ?? undefined,
+                    restaurantId: rv.restaurant_id ?? undefined,
+                    creatorName: rv.creator_name,
+                    creatorHandle: rv.creator_handle,
+                    creatorRole: rv.creator_role,
+                    creatorType: rv.creator_type,
+                    title: rv.title,
+                    videoUrl: rv.video_url,
+                    youtubeVideoId: rv.youtube_video_id ?? undefined,
+                    videoPlatform: rv.video_platform,
+                    formatBadge: rv.format_badge,
+                    estimatedHomeCostPerServeAud: Number(
+                      rv.estimated_home_cost_per_serve_aud
+                    ),
+                    australianGrocerTip: rv.australian_grocer_tip,
+                    durationSeconds: Number(rv.duration_seconds),
+                    difficulty: rv.difficulty,
+                    prepTimeMinutes: Number(rv.prep_time_minutes),
+                    cookTimeMinutes: Number(rv.cook_time_minutes),
+                    servings: Number(rv.servings),
+                    hookLine: rv.hook_line,
+                    ingredients: rv.ingredients ?? [],
+                    steps: rv.steps ?? [],
+                    chefSecretTip: rv.chef_secret_tip,
+                    videoPosterGradient: rv.video_poster_gradient,
+                    likesCount: Number(rv.likes_count),
+                    viewsCount: Number(rv.views_count),
+                    status: rv.status,
+                    createdAt: rv.created_at,
+                  }))
+                : localFallback.recipeVideos,
             restaurants: restaurantsRes.data.map((r) => ({
               id: r.id,
               slug: r.slug,
@@ -431,6 +477,226 @@ export async function createDirectOrder(
   }
 
   return orderRecord;
+}
+
+const POSTER_GRADIENTS = [
+  "from-amber-900 via-stone-900 to-orange-950",
+  "from-red-900 via-amber-900 to-stone-900",
+  "from-orange-900 via-emerald-950 to-stone-900",
+  "from-rose-900 via-amber-900 to-stone-900",
+];
+
+export async function createRecipeVideo(
+  input: CreateRecipeVideoInput
+): Promise<RecipeVideo> {
+  const parsedUrl = parseRecipeVideoUrl(input.videoUrl);
+  if (!parsedUrl.valid) {
+    throw new Error(parsedUrl.error || "Invalid video URL.");
+  }
+
+  const db = await readLocalJsonDb();
+  const title = input.title.trim();
+  if (title.length < 5) {
+    throw new Error("Please provide a descriptive recipe title (5+ characters).");
+  }
+
+  const slug = input.canonicalDishSlug.trim() || "daal-makhni";
+  const matchedItem = db.menuItems.find((m) => m.canonicalDishSlug === slug);
+  const canonicalDishName =
+    input.canonicalDishName?.trim() ||
+    matchedItem?.canonicalDishName ||
+    slug
+      .split("-")
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(" ");
+
+  const creatorName = input.creatorName.trim() || "Aussie Foodie Creator";
+  const creatorHandle = input.creatorHandle?.trim()
+    ? input.creatorHandle.trim().startsWith("@")
+      ? input.creatorHandle.trim()
+      : `@${input.creatorHandle.trim()}`
+    : makeHandle(creatorName);
+
+  const validFormatBadges = new Set<RecipeFormatBadge>([
+    "Full Masterclass",
+    "60s Short",
+    "Chef Secret",
+  ]);
+  const formatBadge: RecipeFormatBadge =
+    input.formatBadge && validFormatBadges.has(input.formatBadge)
+      ? input.formatBadge
+      : parsedUrl.suggestedFormatBadge;
+
+  const prepTimeMinutes = Math.max(
+    2,
+    Math.min(240, Math.round(Number(input.prepTimeMinutes) || 15))
+  );
+  const cookTimeMinutes = Math.max(
+    2,
+    Math.min(480, Math.round(Number(input.cookTimeMinutes) || 25))
+  );
+  const servings = Math.max(
+    1,
+    Math.min(12, Math.round(Number(input.servings) || 4))
+  );
+  const estimatedHomeCostPerServeAud = roundToCents(
+    Math.max(1, Math.min(45, Number(input.estimatedHomeCostPerServeAud) || 5.5))
+  );
+
+  const cleanIngredients = (input.ingredients ?? [])
+    .map((ing) => ({
+      item: String(ing.item ?? "").trim(),
+      amount: String(ing.amount ?? "").trim() || "to taste",
+      essential: Boolean(ing.essential ?? true),
+    }))
+    .filter((ing) => ing.item.length > 0);
+
+  if (cleanIngredients.length === 0) {
+    throw new Error("Please include at least 1 ingredient.");
+  }
+
+  const cleanSteps = (input.steps ?? [])
+    .map((s) => String(s).trim())
+    .filter((s) => s.length > 0);
+
+  const chefSecretTip =
+    input.chefSecretTip.trim() ||
+    "Balance acid, salt, and heat right before plating.";
+
+  const durationSeconds =
+    formatBadge === "Full Masterclass" ? 540 : 58;
+
+  const newRecipe: RecipeVideo = {
+    id: `vid-${Date.now().toString(36)}-${Math.random()
+      .toString(36)
+      .slice(2, 6)}`,
+    canonicalDishSlug: slug,
+    canonicalDishName,
+    creatorName,
+    creatorHandle,
+    creatorRole:
+      input.creatorRole?.trim() || `${input.creatorType} · Community Contributor`,
+    creatorType: input.creatorType,
+    title,
+    videoUrl: parsedUrl.normalizedUrl,
+    youtubeVideoId: parsedUrl.youtubeVideoId,
+    videoPlatform: parsedUrl.videoPlatform,
+    formatBadge,
+    estimatedHomeCostPerServeAud,
+    australianGrocerTip:
+      input.australianGrocerTip.trim() ||
+      "Available across Coles, Woolworths, and local Sydney/Melbourne specialty grocers.",
+    durationSeconds,
+    difficulty: input.difficulty,
+    prepTimeMinutes,
+    cookTimeMinutes,
+    servings,
+    hookLine:
+      input.hookLine.trim() || chefSecretTip,
+    ingredients: cleanIngredients,
+    steps:
+      cleanSteps.length > 0
+        ? cleanSteps
+        : [
+            "Prep aromatics and core ingredients cleanly before heating the pan.",
+            "Build flavour base over medium heat until fragrant and glossy.",
+            "Finish with fresh herbs and serve hot.",
+          ],
+    chefSecretTip,
+    videoPosterGradient:
+      POSTER_GRADIENTS[db.recipeVideos.length % POSTER_GRADIENTS.length],
+    likesCount: 1,
+    viewsCount: 12,
+    status: "approved",
+    createdAt: new Date().toISOString(),
+  };
+
+  await writeLocalJsonDb({
+    ...db,
+    recipeVideos: [newRecipe, ...(db.recipeVideos ?? [])],
+  });
+
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      try {
+        await supabase.from("recipe_videos").insert({
+          id: newRecipe.id,
+          canonical_dish_slug: newRecipe.canonicalDishSlug,
+          canonical_dish_name: newRecipe.canonicalDishName,
+          creator_name: newRecipe.creatorName,
+          creator_handle: newRecipe.creatorHandle,
+          creator_role: newRecipe.creatorRole,
+          creator_type: newRecipe.creatorType,
+          title: newRecipe.title,
+          video_url: newRecipe.videoUrl,
+          youtube_video_id: newRecipe.youtubeVideoId ?? null,
+          video_platform: newRecipe.videoPlatform,
+          format_badge: newRecipe.formatBadge,
+          estimated_home_cost_per_serve_aud:
+            newRecipe.estimatedHomeCostPerServeAud,
+          australian_grocer_tip: newRecipe.australianGrocerTip,
+          duration_seconds: newRecipe.durationSeconds,
+          difficulty: newRecipe.difficulty,
+          prep_time_minutes: newRecipe.prepTimeMinutes,
+          cook_time_minutes: newRecipe.cookTimeMinutes,
+          servings: newRecipe.servings,
+          hook_line: newRecipe.hookLine,
+          ingredients: newRecipe.ingredients,
+          steps: newRecipe.steps,
+          chef_secret_tip: newRecipe.chefSecretTip,
+          video_poster_gradient: newRecipe.videoPosterGradient,
+          likes_count: newRecipe.likesCount,
+          views_count: newRecipe.viewsCount,
+          status: newRecipe.status,
+          created_at: newRecipe.createdAt,
+        });
+      } catch {
+        // Local persistence already succeeded
+      }
+    }
+  }
+
+  return newRecipe;
+}
+
+export async function upvoteRecipeVideo(
+  recipeId: string
+): Promise<RecipeVideo> {
+  const db = await readLocalJsonDb();
+  const idx = db.recipeVideos.findIndex((v) => v.id === recipeId);
+  if (idx === -1) {
+    throw new Error("Recipe video not found.");
+  }
+
+  const updated: RecipeVideo = {
+    ...db.recipeVideos[idx],
+    likesCount: db.recipeVideos[idx].likesCount + 1,
+  };
+
+  const nextVideos = [...db.recipeVideos];
+  nextVideos[idx] = updated;
+
+  await writeLocalJsonDb({
+    ...db,
+    recipeVideos: nextVideos,
+  });
+
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      try {
+        await supabase
+          .from("recipe_videos")
+          .update({ likes_count: updated.likesCount })
+          .eq("id", updated.id);
+      } catch {
+        // Local persistence already succeeded
+      }
+    }
+  }
+
+  return updated;
 }
 
 export async function resetDemoState(): Promise<BottomUpDatabase> {

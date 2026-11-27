@@ -36,6 +36,8 @@ interface SmartCartDrawerProps {
   cartItems: CartItem[];
   fulfillmentMode: FulfillmentMode;
   onChangeFulfillmentMode: (mode: FulfillmentMode) => void;
+  hasDeliveryPass: boolean;
+  onToggleDeliveryPass: () => void;
   selectedStrategy: "split" | "single";
   onSelectStrategy: (strategy: "split" | "single") => void;
   selectedSinglePlatform: PartnerPlatform | null;
@@ -57,6 +59,8 @@ export function SmartCartDrawer({
   cartItems,
   fulfillmentMode,
   onChangeFulfillmentMode,
+  hasDeliveryPass,
+  onToggleDeliveryPass,
   selectedStrategy,
   onSelectStrategy,
   selectedSinglePlatform,
@@ -266,8 +270,9 @@ export function SmartCartDrawer({
                 >
                   <Split className="h-3.5 w-3.5 text-emerald-700" />
                   <span>
-                    🔀 Load Mixed Direct + App 2-Venue Split Demo (Glebe +
-                    Oxford Moderne)
+                    {selectedCity === "Melbourne"
+                      ? "🔀 Load Mixed Direct + App 2-Venue Split Demo (Brunswick St + Flinders Ln)"
+                      : "🔀 Load Mixed Direct + App 2-Venue Split Demo (Glebe + Oxford Moderne)"}
                   </span>
                 </button>
               </div>
@@ -384,9 +389,39 @@ export function SmartCartDrawer({
                 aria-label="Checkout optimization strategies"
                 className="space-y-3"
               >
-                <h3 className="text-xs font-bold uppercase tracking-wider text-stone-500">
-                  Smart Checkout Optimizer · Choose Strategy
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-stone-500">
+                    Smart Checkout Optimizer · Choose Strategy
+                  </h3>
+
+                  {fulfillmentMode === "Delivery" && (
+                    <button
+                      type="button"
+                      onClick={onToggleDeliveryPass}
+                      aria-pressed={hasDeliveryPass}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold border transition-colors cursor-pointer ${
+                        hasDeliveryPass
+                          ? "bg-amber-400 text-stone-950 border-amber-500"
+                          : "bg-white text-stone-700 border-stone-300 hover:bg-stone-100"
+                      }`}
+                    >
+                      <span>
+                        {hasDeliveryPass ? "✓" : "○"} Have Uber One / DashPass
+                        ($0 App Delivery)?
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                {hasDeliveryPass && fulfillmentMode === "Delivery" && (
+                  <div className="rounded-xl border border-amber-300 bg-amber-50/85 p-3 text-xs text-amber-950">
+                    <strong>Delivery Pass Reality Check:</strong> Even with{" "}
+                    <strong>$0.00 app delivery</strong>, hidden{" "}
+                    <strong>14–18% menu markups + 10–12% service fees</strong>{" "}
+                    still make aggregator apps cost more than{" "}
+                    <strong>0%-Commission Restaurant Direct</strong>!
+                  </div>
+                )}
 
                 {/* Option B — Split-Partner Cheapest Total */}
                 <div
@@ -452,32 +487,42 @@ export function SmartCartDrawer({
                     {optimization.splitPartnerPlan.legs.map((leg) => (
                       <div
                         key={leg.restaurant.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/90 px-3 py-2 text-xs border border-stone-200/80 tabular-nums"
+                        className="rounded-xl bg-white/90 px-3 py-2 text-xs border border-stone-200/80 tabular-nums space-y-1"
                       >
-                        <div className="flex items-center gap-1.5">
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" />
-                          <span className="font-semibold text-stone-900">
-                            {leg.restaurant.name}
-                          </span>
-                          <span className="text-stone-400">→</span>
-                          <span
-                            className={`rounded-md px-2 py-0.5 font-bold ${
-                              leg.isZeroCommission
-                                ? "bg-emerald-100 text-emerald-900"
-                                : "bg-orange-100 text-orange-900"
-                            }`}
-                          >
-                            {leg.platform}
-                          </span>
-                        </div>
-                        <div className="font-bold text-stone-900">
-                          {formatAud(leg.legTotalAud)}
-                          {leg.savedVsHighestAppAud > 0 && (
-                            <span className="ml-1.5 text-[11px] font-semibold text-emerald-700">
-                              (-{formatAud(leg.savedVsHighestAppAud)})
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" />
+                            <span className="font-semibold text-stone-900">
+                              {leg.restaurant.name}
                             </span>
-                          )}
+                            <span className="text-stone-400">→</span>
+                            <span
+                              className={`rounded-md px-2 py-0.5 font-bold ${
+                                leg.isZeroCommission
+                                  ? "bg-emerald-100 text-emerald-900"
+                                  : "bg-orange-100 text-orange-900"
+                              }`}
+                            >
+                              {leg.platform}
+                            </span>
+                          </div>
+                          <div className="font-bold text-stone-900">
+                            {formatAud(leg.legTotalAud)}
+                            {leg.savedVsHighestAppAud > 0 && (
+                              <span className="ml-1.5 text-[11px] font-semibold text-emerald-700">
+                                (-{formatAud(leg.savedVsHighestAppAud)})
+                              </span>
+                            )}
+                          </div>
                         </div>
+
+                        {leg.isZeroCommission && leg.smallOrderFeeAud > 0 && (
+                          <p className="text-[11px] text-amber-800">
+                            Includes {formatAud(leg.smallOrderFeeAud)} small-order
+                            top-up below {formatAud(leg.minBasketAud)} Direct
+                            minimum (waived on Pickup).
+                          </p>
+                        )}
                       </div>
                     ))}
                   </div>

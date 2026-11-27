@@ -123,7 +123,7 @@ CREATE TABLE IF NOT EXISTS public.direct_orders (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Phase 3: Cook It Yourself — Short-Form Culinary Video Companion
+-- Phase 3: Cook It Yourself — Social Media & YouTube Recipe Video Companion
 CREATE TABLE IF NOT EXISTS public.recipe_videos (
   id TEXT PRIMARY KEY,
   canonical_dish_slug TEXT NOT NULL,
@@ -135,7 +135,13 @@ CREATE TABLE IF NOT EXISTS public.recipe_videos (
   creator_role TEXT NOT NULL,
   creator_type TEXT NOT NULL CHECK (creator_type IN ('Chef', 'Home Cook', 'Foodie Creator')),
   title TEXT NOT NULL,
-  duration_seconds INTEGER NOT NULL CHECK (duration_seconds BETWEEN 15 AND 180),
+  video_url TEXT NOT NULL,
+  youtube_video_id TEXT,
+  video_platform TEXT NOT NULL CHECK (video_platform IN ('YouTube', 'YouTube Shorts', 'Instagram Reel', 'TikTok')),
+  format_badge TEXT NOT NULL CHECK (format_badge IN ('Full Masterclass', '60s Short', 'Chef Secret')),
+  estimated_home_cost_per_serve_aud NUMERIC(6,2) NOT NULL DEFAULT 5.00,
+  australian_grocer_tip TEXT NOT NULL DEFAULT '',
+  duration_seconds INTEGER NOT NULL CHECK (duration_seconds BETWEEN 15 AND 3600),
   difficulty TEXT NOT NULL CHECK (difficulty IN ('Easy Weeknight', 'Weekend Project', 'Masterclass')),
   prep_time_minutes INTEGER NOT NULL DEFAULT 15,
   cook_time_minutes INTEGER NOT NULL DEFAULT 30,
@@ -340,6 +346,7 @@ CREATE POLICY "Public read direct_orders" ON public.direct_orders FOR SELECT USI
 CREATE POLICY "Public insert direct_orders" ON public.direct_orders FOR INSERT WITH CHECK (true);
 CREATE POLICY "Public read recipe_videos" ON public.recipe_videos FOR SELECT USING (true);
 CREATE POLICY "Public insert recipe_videos" ON public.recipe_videos FOR INSERT WITH CHECK (true);
+CREATE POLICY "Public update recipe_videos" ON public.recipe_videos FOR UPDATE USING (true);
 CREATE POLICY "Public read diagnostic_alerts" ON public.diagnostic_alerts FOR SELECT USING (true);
 CREATE POLICY "Public read win_back_campaigns" ON public.win_back_campaigns FOR SELECT USING (true);
 CREATE POLICY "Public insert win_back_campaigns" ON public.win_back_campaigns FOR INSERT WITH CHECK (true);

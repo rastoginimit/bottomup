@@ -256,6 +256,17 @@ export interface SmartCartOptimizationResult {
   recommendedStrategy: "split" | "single";
 }
 
+export type RecipeVideoPlatform =
+  | "YouTube"
+  | "YouTube Shorts"
+  | "Instagram Reel"
+  | "TikTok";
+
+export type RecipeFormatBadge =
+  | "Full Masterclass"
+  | "60s Short"
+  | "Chef Secret";
+
 export interface RecipeIngredient {
   item: string;
   amount: string;
@@ -273,6 +284,12 @@ export interface RecipeVideo {
   creatorRole: string;
   creatorType: "Chef" | "Home Cook" | "Foodie Creator";
   title: string;
+  videoUrl: string;
+  youtubeVideoId?: string;
+  videoPlatform: RecipeVideoPlatform;
+  formatBadge: RecipeFormatBadge;
+  estimatedHomeCostPerServeAud: number;
+  australianGrocerTip: string;
   durationSeconds: number;
   difficulty: "Easy Weeknight" | "Weekend Project" | "Masterclass";
   prepTimeMinutes: number;
@@ -287,6 +304,28 @@ export interface RecipeVideo {
   viewsCount: number;
   status: "approved" | "pending";
   createdAt: string;
+}
+
+export interface CreateRecipeVideoInput {
+  videoUrl: string;
+  canonicalDishSlug: string;
+  canonicalDishName?: string;
+  title: string;
+  creatorName: string;
+  creatorHandle?: string;
+  creatorRole?: string;
+  creatorType: "Chef" | "Home Cook" | "Foodie Creator";
+  formatBadge?: RecipeFormatBadge;
+  difficulty: "Easy Weeknight" | "Weekend Project" | "Masterclass";
+  prepTimeMinutes: number;
+  cookTimeMinutes: number;
+  servings: number;
+  estimatedHomeCostPerServeAud: number;
+  hookLine: string;
+  australianGrocerTip: string;
+  chefSecretTip: string;
+  ingredients: RecipeIngredient[];
+  steps: string[];
 }
 
 export interface DiagnosticAlert {

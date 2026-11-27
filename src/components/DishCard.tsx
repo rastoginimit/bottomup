@@ -2,6 +2,7 @@
 
 import React from "react";
 import {
+  Film,
   Flame,
   MapPin,
   MessageSquarePlus,
@@ -28,9 +29,13 @@ interface DishCardProps {
   restaurant: Restaurant;
   venueTopDish?: MenuItem;
   partnerListings: PartnerListing[];
+  recipeSummary?: { count: number; minHomeCostAud: number };
   cartQty: number;
   onUpdateCartQty: (menuItemId: string, nextQty: number) => void;
-  onInspectDish: (item: MenuItem) => void;
+  onInspectDish: (
+    item: MenuItem,
+    initialTab?: "order" | "cook" | "reviews"
+  ) => void;
   onInspectVenue: (restaurant: Restaurant) => void;
 }
 
@@ -41,6 +46,7 @@ export function DishCard({
   restaurant,
   venueTopDish,
   partnerListings,
+  recipeSummary,
   cartQty,
   onUpdateCartQty,
   onInspectDish,
@@ -188,7 +194,7 @@ export function DishCard({
         {/* Partner Price Range / Direct Savings Pill */}
         <button
           type="button"
-          onClick={() => onInspectDish(item)}
+          onClick={() => onInspectDish(item, "order")}
           className={`mt-2 flex items-center justify-between gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold border transition-colors cursor-pointer tabular-nums ${
             priceSummary.hasDirect
               ? "bg-emerald-50/65 text-emerald-900 border-emerald-200 hover:bg-emerald-100/70"
@@ -201,6 +207,25 @@ export function DishCard({
           </span>
           <span className="shrink-0 underline text-[10px]">Compare →</span>
         </button>
+
+        {/* Cook vs Order Quick-Jump Pill */}
+        {recipeSummary && recipeSummary.count > 0 && (
+          <button
+            type="button"
+            onClick={() => onInspectDish(item, "cook")}
+            className="mt-1.5 flex items-center justify-between gap-1.5 rounded-xl border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[11px] font-semibold text-amber-950 hover:bg-amber-100/75 transition-colors cursor-pointer tabular-nums"
+          >
+            <span className="inline-flex items-center gap-1 truncate">
+              <Film className="h-3 w-3 shrink-0 text-orange-700" />
+              <span className="truncate">
+                🎬 {recipeSummary.count}{" "}
+                {recipeSummary.count === 1 ? "Recipe" : "Recipes"} · Home ~
+                {formatAud(recipeSummary.minHomeCostAud)}/serve
+              </span>
+            </span>
+            <span className="shrink-0 underline text-[10px]">Cook vs Order →</span>
+          </button>
+        )}
 
         {/* Description */}
         <p className="mt-2.5 line-clamp-2 text-xs leading-relaxed text-stone-600">

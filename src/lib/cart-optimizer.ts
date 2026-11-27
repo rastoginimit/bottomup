@@ -29,7 +29,8 @@ export function compareDishAcrossPartners(
   restaurant: Restaurant,
   allPartnerListings: PartnerListing[],
   quantity: number,
-  fulfillmentMode: FulfillmentMode
+  fulfillmentMode: FulfillmentMode,
+  hasDeliveryPass = false
 ): DishPartnerComparisonOption[] {
   const safeQty = Math.max(1, Math.min(10, Math.floor(quantity)));
   const itemListings = allPartnerListings.filter(
@@ -117,6 +118,8 @@ export function compareDishAcrossPartners(
     const deliveryFeeAud = isDelivery
       ? isDirect
         ? restaurant.directDeliveryFlatFeeAud
+        : hasDeliveryPass && subtotalAud >= 15
+        ? 0
         : listing.deliveryFeeAud
       : 0;
 
@@ -125,7 +128,11 @@ export function compareDishAcrossPartners(
       : listing.minBasketAud;
 
     const smallOrderFeeAud =
-      isDelivery && subtotalAud < minBasketAud ? listing.smallOrderFeeAud : 0;
+      isDelivery && subtotalAud < minBasketAud
+        ? isDirect
+          ? 2.5
+          : listing.smallOrderFeeAud
+        : 0;
 
     const totalLandedAud = roundToCents(
       subtotalAud + serviceFeeAud + deliveryFeeAud + smallOrderFeeAud
@@ -266,7 +273,8 @@ export function computeVenuePlatformLeg(
   menuItemMap: Map<string, MenuItem>,
   venuePartnerListings: PartnerListing[],
   platform: PartnerPlatform,
-  fulfillmentMode: FulfillmentMode
+  fulfillmentMode: FulfillmentMode,
+  hasDeliveryPass = false
 ): VenuePlatformLeg | null {
   const isDirect = platform === "BottomUp Direct";
   if (isDirect && !restaurant.directOrderAvailable) {
@@ -330,6 +338,8 @@ export function computeVenuePlatformLeg(
   const deliveryFeeAud = isDelivery
     ? isDirect
       ? restaurant.directDeliveryFlatFeeAud
+      : hasDeliveryPass && listedSubtotalAud >= 15
+      ? 0
       : representativeListing.deliveryFeeAud
     : 0;
 
@@ -339,7 +349,9 @@ export function computeVenuePlatformLeg(
 
   const smallOrderFeeAud =
     isDelivery && listedSubtotalAud < minBasketAud
-      ? representativeListing.smallOrderFeeAud
+      ? isDirect
+        ? 2.5
+        : representativeListing.smallOrderFeeAud
       : 0;
 
   const legTotalAud = roundToCents(
@@ -396,7 +408,8 @@ export function optimizeSmartCart(
   allRestaurants: Restaurant[],
   allMenuItems: MenuItem[],
   allPartnerListings: PartnerListing[],
-  fulfillmentMode: FulfillmentMode
+  fulfillmentMode: FulfillmentMode,
+  hasDeliveryPass = false
 ): SmartCartOptimizationResult {
   const validItems = cartItems.filter((c) => c.quantity > 0);
   const menuItemMap = new Map(allMenuItems.map((m) => [m.id, m]));
@@ -455,7 +468,8 @@ export function optimizeSmartCart(
         menuItemMap,
         venueListings,
         platform,
-        fulfillmentMode
+        fulfillmentMode,
+        hasDeliveryPass
       );
       if (leg) {
         platformMap.set(platform, leg);

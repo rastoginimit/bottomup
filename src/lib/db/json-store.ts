@@ -19,7 +19,7 @@ export async function readLocalJsonDb(): Promise<BottomUpDatabase> {
     const parsed = JSON.parse(raw) as BottomUpDatabase;
     if (
       parsed &&
-      parsed.schemaVersion === 2 &&
+      parsed.schemaVersion === 3 &&
       Array.isArray(parsed.restaurants) &&
       Array.isArray(parsed.menuItems) &&
       Array.isArray(parsed.dishReviews)

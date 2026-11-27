@@ -13,7 +13,9 @@ import {
   ArrowUpDown,
   Award,
   CheckCircle2,
+  Film,
   FilterX,
+  Plus,
   Search,
   ShieldAlert,
   ShoppingBag,
@@ -35,6 +37,8 @@ import {
   FulfillmentMode,
   MenuItem,
   PartnerPlatform,
+  RecipeFormatBadge,
+  RecipeVideo,
   Restaurant,
   VenuePlatformLeg,
 } from "@/types/domain";
@@ -42,15 +46,20 @@ import { Navbar } from "@/components/Navbar";
 import { DishCard } from "@/components/DishCard";
 import { RestaurantCard } from "@/components/RestaurantCard";
 import { VenueMenuDrawer } from "@/components/VenueMenuDrawer";
-import { DishDetailReviewDrawer } from "@/components/DishDetailReviewDrawer";
+import {
+  DishDetailReviewDrawer,
+  DishDrawerTab,
+} from "@/components/DishDetailReviewDrawer";
 import { SmartCartDrawer } from "@/components/SmartCartDrawer";
 import { OrderHandoffModal } from "@/components/OrderHandoffModal";
+import { RecipeVideoCard } from "@/components/RecipeVideoCard";
+import { SubmitRecipeModal } from "@/components/SubmitRecipeModal";
 
 interface BottomUpExplorerProps {
   initialData: BottomUpDatabase;
 }
 
-type ViewMode = "dishes" | "restaurants";
+type ViewMode = "dishes" | "restaurants" | "cook";
 type SortOption =
   | "highest-dish"
   | "biggest-gem"
@@ -64,6 +73,7 @@ const STORAGE_EVENT_NAME = "bottomup-local-storage";
 interface PersistedCartState {
   items: CartItem[];
   fulfillmentMode: FulfillmentMode;
+  hasDeliveryPass: boolean;
   selectedStrategy: "split" | "single";
   selectedSinglePlatform: PartnerPlatform | null;
 }
@@ -71,6 +81,7 @@ interface PersistedCartState {
 const DEFAULT_CART_STATE: PersistedCartState = {
   items: [],
   fulfillmentMode: "Delivery",
+  hasDeliveryPass: false,
   selectedStrategy: "split",
   selectedSinglePlatform: null,
 };
@@ -135,7 +146,6 @@ const DIETARY_FILTER_PILLS: { tag: DietaryTag; label: string }[] = [
 export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
   const [db, setDb] = useState<BottomUpDatabase>(initialData);
 
-  // SSR-safe, lint-clean localStorage synchronization via useSyncExternalStore
   const selectedCity = useSyncExternalStore(
     subscribeLocalStorage,
     getCityClientSnapshot,
@@ -164,6 +174,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
         items: Array.isArray(parsed.items) ? parsed.items : [],
         fulfillmentMode:
           parsed.fulfillmentMode === "Pickup" ? "Pickup" : "Delivery",
+        hasDeliveryPass: Boolean(parsed.hasDeliveryPass),
         selectedStrategy:
           parsed.selectedStrategy === "single" ? "single" : "split",
         selectedSinglePlatform: parsed.selectedSinglePlatform ?? null,
@@ -185,6 +196,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
             items: Array.isArray(p.items) ? p.items : [],
             fulfillmentMode:
               p.fulfillmentMode === "Pickup" ? "Pickup" : "Delivery",
+            hasDeliveryPass: Boolean(p.hasDeliveryPass),
             selectedStrategy:
               p.selectedStrategy === "single" ? "single" : "split",
             selectedSinglePlatform: p.selectedSinglePlatform ?? null,
@@ -212,16 +224,28 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
   const [hiddenGemsOnly, setHiddenGemsOnly] = useState(false);
   const [hideOverhypedTraps, setHideOverhypedTraps] = useState(false);
   const [selectedDietary, setSelectedDietary] = useState<DietaryTag[]>([]);
+  const [recipeFormatFilter, setRecipeFormatFilter] = useState<
+    "All" | RecipeFormatBadge | "Weeknight"
+  >("All");
 
-  // Active modals/drawers + return breadcrumb state
+  // Active modals/drawers + breadcrumb + tab jump state
   const [inspectedVenueId, setInspectedVenueId] = useState<string | null>(null);
   const [returnVenueId, setReturnVenueId] = useState<string | null>(null);
-  const [inspectedDishId, setInspectedDishId] = useState<string | null>(null);
+  const [inspectedDishState, setInspectedDishState] = useState<{
+    dishId: string;
+    initialTab: DishDrawerTab;
+    openNonce: number;
+  } | null>(null);
   const [allowDishPickerInDrawer, setAllowDishPickerInDrawer] = useState(false);
   const [isSmartCartOpen, setIsSmartCartOpen] = useState(false);
   const [handoffState, setHandoffState] = useState<{
+    sessionId: number;
     legs: VenuePlatformLeg[];
     strategyTitle: string;
+  } | null>(null);
+  const [submitRecipeState, setSubmitRecipeState] = useState<{
+    nonce: number;
+    defaultSlug: string;
   } | null>(null);
 
   // Reset Demo feedback
@@ -256,7 +280,6 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     [db.restaurants]
   );
 
-  // Highest-rated dish per restaurant (used for Overhyped Trap context notes)
   const topDishByVenueMap = useMemo(() => {
     const map = new Map<string, MenuItem>();
     for (const item of db.menuItems) {
@@ -268,7 +291,51 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     return map;
   }, [db.menuItems]);
 
-  // Reconcile cart items against valid menu item IDs
+  // Recipe count & min home cost per canonical dish slug
+  const recipeSummaryBySlug = useMemo(() => {
+    const map = new Map<string, { count: number; minHomeCostAud: number }>();
+    for (const rv of db.recipeVideos) {
+      const curr = map.get(rv.canonicalDishSlug);
+      if (!curr) {
+        map.set(rv.canonicalDishSlug, {
+          count: 1,
+          minHomeCostAud: rv.estimatedHomeCostPerServeAud,
+        });
+      } else {
+        map.set(rv.canonicalDishSlug, {
+          count: curr.count + 1,
+          minHomeCostAud: Math.min(
+            curr.minHomeCostAud,
+            rv.estimatedHomeCostPerServeAud
+          ),
+        });
+      }
+    }
+    return map;
+  }, [db.recipeVideos]);
+
+  // #1 Local Dish in selectedCity per canonical dish slug (for Cook vs Order loop-closer CTA)
+  const bestLocalPlateBySlug = useMemo(() => {
+    const map = new Map<string, { item: MenuItem; restaurant: Restaurant }>();
+    for (const item of db.menuItems) {
+      const venue = restaurantMap.get(item.restaurantId);
+      if (!venue) continue;
+      if (selectedCity !== "All Australia" && venue.city !== selectedCity) {
+        continue;
+      }
+      const curr = map.get(item.canonicalDishSlug);
+      if (
+        !curr ||
+        item.dishRating > curr.item.dishRating ||
+        (item.dishRating === curr.item.dishRating &&
+          item.basePriceAud < curr.item.basePriceAud)
+      ) {
+        map.set(item.canonicalDishSlug, { item, restaurant: venue });
+      }
+    }
+    return map;
+  }, [db.menuItems, restaurantMap, selectedCity]);
+
   const validCartItems = useMemo(() => {
     const validIds = new Set(db.menuItems.map((m) => m.id));
     return persistedCart.items.filter(
@@ -288,7 +355,8 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
         db.restaurants,
         db.menuItems,
         db.partnerListings,
-        persistedCart.fulfillmentMode
+        persistedCart.fulfillmentMode,
+        persistedCart.hasDeliveryPass
       ),
     [
       validCartItems,
@@ -296,6 +364,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
       db.menuItems,
       db.partnerListings,
       persistedCart.fulfillmentMode,
+      persistedCart.hasDeliveryPass,
     ]
   );
 
@@ -333,19 +402,25 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
         };
       });
       if (openCartAfter) {
-        setInspectedDishId(null);
+        setInspectedDishState(null);
         setInspectedVenueId(null);
         setIsSmartCartOpen(true);
+      } else {
+        const addedItem = db.menuItems.find((m) => m.id === menuItemId);
+        if (addedItem) {
+          setToastBanner(`Added ${addedItem.name} to Smart Cart!`);
+          setTimeout(() => setToastBanner(null), 3000);
+        }
       }
     },
-    [writePersistedCart]
+    [writePersistedCart, db.menuItems]
   );
 
   const handleLoadDaalParadoxPreset = useCallback(() => {
     const isMelb = selectedCity === "Melbourne";
     const presetItems: CartItem[] = isMelb
       ? [
-          { menuItemId: "item-flinders-butter-chicken", quantity: 1 },
+          { menuItemId: "item-swan-parmi", quantity: 1 },
           { menuItemId: "item-brunswick-daal", quantity: 1 },
           { menuItemId: "item-brunswick-naan", quantity: 2 },
         ]
@@ -365,18 +440,27 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
   }, [selectedCity, writePersistedCart]);
 
   const handleLoadMixedSplitPreset = useCallback(() => {
+    const isMelb = selectedCity === "Melbourne";
+    const mixedItems: CartItem[] = isMelb
+      ? [
+          { menuItemId: "item-brunswick-daal", quantity: 1 },
+          { menuItemId: "item-brunswick-naan", quantity: 2 },
+          { menuItemId: "item-flinders-butter-chicken", quantity: 1 },
+        ]
+      : [
+          { menuItemId: "item-glebe-daal", quantity: 1 },
+          { menuItemId: "item-glebe-naan", quantity: 2 },
+          { menuItemId: "item-oxford-lamb", quantity: 1 },
+        ];
+
     writePersistedCart((prev) => ({
       ...prev,
-      items: [
-        { menuItemId: "item-glebe-daal", quantity: 1 },
-        { menuItemId: "item-glebe-naan", quantity: 2 },
-        { menuItemId: "item-oxford-lamb", quantity: 1 },
-      ],
+      items: mixedItems,
       fulfillmentMode: "Delivery",
       selectedStrategy: "split",
     }));
     setIsSmartCartOpen(true);
-  }, [writePersistedCart]);
+  }, [selectedCity, writePersistedCart]);
 
   const toggleDietary = (tag: DietaryTag) => {
     setSelectedDietary((prev) =>
@@ -391,6 +475,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     setHiddenGemsOnly(false);
     setHideOverhypedTraps(false);
     setSelectedDietary([]);
+    setRecipeFormatFilter("All");
     setSortBy("highest-dish");
   };
 
@@ -512,7 +597,6 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     sortBy,
   ]);
 
-  // Craving-aware restaurant filtering & sorting
   const restaurantEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const entries: { venue: Restaurant; matchedDish?: MenuItem }[] = [];
@@ -583,6 +667,42 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     searchQuery,
   ]);
 
+  const filteredRecipes = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+
+    return db.recipeVideos
+      .filter((rv) => {
+        if (activeCravingSlug && rv.canonicalDishSlug !== activeCravingSlug) {
+          return false;
+        }
+
+        if (recipeFormatFilter === "Weeknight") {
+          if (rv.difficulty !== "Easy Weeknight") return false;
+        } else if (recipeFormatFilter !== "All") {
+          if (rv.formatBadge !== recipeFormatFilter) return false;
+        }
+
+        if (q.length > 0) {
+          const hay = [
+            rv.title,
+            rv.canonicalDishName,
+            rv.creatorName,
+            rv.creatorHandle,
+            rv.videoPlatform,
+            rv.chefSecretTip,
+            rv.australianGrocerTip,
+            ...rv.ingredients.map((i) => i.item),
+          ]
+            .join(" ")
+            .toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+
+        return true;
+      })
+      .sort((a, b) => b.likesCount - a.likesCount);
+  }, [db.recipeVideos, activeCravingSlug, recipeFormatFilter, searchQuery]);
+
   const inspectedVenue: Restaurant | null = inspectedVenueId
     ? restaurantMap.get(inspectedVenueId) ?? null
     : null;
@@ -591,8 +711,8 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     ? restaurantMap.get(returnVenueId) ?? null
     : null;
 
-  const inspectedDish: MenuItem | null = inspectedDishId
-    ? db.menuItems.find((i) => i.id === inspectedDishId) ?? null
+  const inspectedDish: MenuItem | null = inspectedDishState
+    ? db.menuItems.find((i) => i.id === inspectedDishState.dishId) ?? null
     : null;
 
   const handleOpenQuickRate = () => {
@@ -606,33 +726,48 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     if (defaultDish) {
       setReturnVenueId(null);
       setAllowDishPickerInDrawer(true);
-      setInspectedDishId(defaultDish.id);
+      setInspectedDishState((prev) => ({
+        dishId: defaultDish.id,
+        initialTab: "reviews",
+        openNonce: (prev?.openNonce ?? 0) + 1,
+      }));
     }
   };
 
-  const handleInspectDishFromGrid = (item: MenuItem) => {
+  const handleInspectDishFromGrid = (
+    item: MenuItem,
+    initialTab: DishDrawerTab = "order"
+  ) => {
     setReturnVenueId(null);
     setAllowDishPickerInDrawer(false);
-    setInspectedDishId(item.id);
+    setInspectedDishState((prev) => ({
+      dishId: item.id,
+      initialTab,
+      openNonce: (prev?.openNonce ?? 0) + 1,
+    }));
   };
 
   const handleInspectDishFromVenueMenu = (item: MenuItem) => {
     setReturnVenueId(inspectedVenueId);
     setInspectedVenueId(null);
     setAllowDishPickerInDrawer(false);
-    setInspectedDishId(item.id);
+    setInspectedDishState((prev) => ({
+      dishId: item.id,
+      initialTab: "order",
+      openNonce: (prev?.openNonce ?? 0) + 1,
+    }));
   };
 
   const handleBackToVenueMenu = () => {
     if (!returnVenueId) return;
     const targetVenueId = returnVenueId;
-    setInspectedDishId(null);
+    setInspectedDishState(null);
     setReturnVenueId(null);
     setInspectedVenueId(targetVenueId);
   };
 
   const handleInspectVenue = (venue: Restaurant) => {
-    setInspectedDishId(null);
+    setInspectedDishState(null);
     setReturnVenueId(null);
     setInspectedVenueId(venue.id);
   };
@@ -648,6 +783,27 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     }));
   };
 
+  const handleRecipeUpvoted = (updatedRecipe: RecipeVideo) => {
+    setDb((prev) => ({
+      ...prev,
+      recipeVideos: prev.recipeVideos.map((rv) =>
+        rv.id === updatedRecipe.id ? updatedRecipe : rv
+      ),
+    }));
+  };
+
+  const handleRecipeCreated = (newRecipe: RecipeVideo) => {
+    setDb((prev) => ({
+      ...prev,
+      recipeVideos: [newRecipe, ...prev.recipeVideos],
+      lastUpdatedAt: new Date().toISOString(),
+    }));
+    setToastBanner(
+      `Published "${newRecipe.title}" (${newRecipe.videoPlatform})!`
+    );
+    setTimeout(() => setToastBanner(null), 4500);
+  };
+
   const handleDirectOrderPlaced = (order: DirectOrderRecord) => {
     setDb((prev) => ({
       ...prev,
@@ -660,6 +816,17 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
       )} in app fees.`
     );
     setTimeout(() => setToastBanner(null), 5000);
+  };
+
+  const handleClearOrderedItemsAndClose = (orderedIds: string[]) => {
+    const idSet = new Set(orderedIds);
+    writePersistedCart((prev) => ({
+      ...prev,
+      items: prev.items.filter((i) => !idSet.has(i.menuItemId)),
+    }));
+    setHandoffState(null);
+    setToastBanner("Cleared completed order items from your Smart Cart.");
+    setTimeout(() => setToastBanner(null), 4000);
   };
 
   const handleResetDemo = async () => {
@@ -691,6 +858,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     (topPlatesOnly ? 1 : 0) +
     (hiddenGemsOnly ? 1 : 0) +
     (hideOverhypedTraps ? 1 : 0) +
+    (recipeFormatFilter !== "All" ? 1 : 0) +
     selectedDietary.length;
 
   const hiddenGemsTotal = useMemo(
@@ -753,7 +921,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
               <div className="inline-flex items-center gap-2 rounded-full bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-300 border border-amber-400/30">
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>
-                  Dish-Level Discovery & Zero-Commission Smart Cart ·{" "}
+                  Dish Discovery · Smart Direct Cart · Cook vs Order ·{" "}
                   {selectedCity}
                 </span>
               </div>
@@ -767,11 +935,15 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
                 Google & delivery apps average ambient lighting, cocktails, and
                 40 menu items into one blunt venue score — then quietly pad menu
                 prices by 14–18%. <strong className="text-white">BottomUp</strong>{" "}
-                ranks every individual plate and optimizes your basket across{" "}
+                ranks every individual plate, optimizes{" "}
                 <span className="text-emerald-300 font-semibold">
-                  0% Commission Restaurant Direct
+                  0% Commission Direct
                 </span>{" "}
-                and major delivery partners.
+                baskets, and pairs every craving with{" "}
+                <span className="text-amber-300 font-semibold">
+                  Cook-at-Home Chef Videos
+                </span>
+                .
               </p>
 
               <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -781,25 +953,19 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
                   className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2.5 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-500 transition-colors cursor-pointer"
                 >
                   <Zap className="h-3.5 w-3.5 text-amber-200" />
-                  <span>
-                    ⚡ Load &ldquo;Daal Paradox&rdquo; 2-Venue Feast
-                  </span>
+                  <span>⚡ Load &ldquo;Daal Paradox&rdquo; 2-Venue Feast</span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={activateDaalParadoxSpotlight}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2.5 text-xs font-bold text-stone-100 border border-white/20 hover:bg-white/20 transition-colors cursor-pointer"
+                  onClick={() => {
+                    setViewMode("cook");
+                    setActiveCravingSlug("daal-makhni");
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2.5 text-xs font-bold text-amber-200 border border-amber-400/30 hover:bg-white/20 transition-colors cursor-pointer"
                 >
-                  <span>
-                    Compare{" "}
-                    {selectedCity === "All Australia"
-                      ? "All 7"
-                      : isMelbourneHero
-                      ? "Melbourne's 3"
-                      : "Sydney's 4"}{" "}
-                    Daal Makhnis →
-                  </span>
+                  <Film className="h-3.5 w-3.5" />
+                  <span>🎬 Cook Daal (~$3.20/serve) vs Order →</span>
                 </button>
               </div>
             </div>
@@ -899,7 +1065,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
           </div>
         </section>
 
-        {/* Search + Craving Chips + View Mode Controls */}
+        {/* Search + Craving Chips + 3-Mode Explorer Toggle */}
         <section
           aria-label="Dish discovery controls"
           className="rounded-2xl border border-stone-200 bg-white p-4 shadow-2xs space-y-4 sm:p-5"
@@ -916,8 +1082,8 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search dish ('Daal Makhni', 'Laksa', 'Parmi'), suburb ('Fitzroy', 'Surry Hills'), or tag ('Smoky')…"
-                aria-label="Search dishes, cuisines, tags, or restaurants"
+                placeholder="Search dish ('Daal Makhni', 'Laksa', 'Parmi'), suburb ('Fitzroy', 'Surry Hills'), or recipe…"
+                aria-label="Search dishes, cuisines, tags, recipes, or restaurants"
                 className="w-full rounded-xl border border-stone-300 bg-[#FAF8F5] py-2.5 pl-10 pr-16 text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:outline-2 focus:outline-orange-700"
               />
               {searchQuery ? (
@@ -936,17 +1102,17 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
               )}
             </div>
 
-            {/* View Mode Toggle: Rank by Dish vs Browse Restaurants */}
+            {/* 3-Way View Mode Toggle: Rank by Dish vs Browse Restaurants vs Cook vs Order */}
             <div
               role="group"
-              aria-label="View mode"
-              className="flex shrink-0 rounded-xl border border-stone-200 bg-stone-100 p-1"
+              aria-label="Explorer view mode"
+              className="flex flex-wrap shrink-0 rounded-xl border border-stone-200 bg-stone-100 p-1 gap-1"
             >
               <button
                 type="button"
                 onClick={() => setViewMode("dishes")}
                 aria-pressed={viewMode === "dishes"}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-all cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-all cursor-pointer ${
                   viewMode === "dishes"
                     ? "bg-stone-900 text-white shadow-2xs"
                     : "text-stone-600 hover:text-stone-900"
@@ -960,7 +1126,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
                 type="button"
                 onClick={() => setViewMode("restaurants")}
                 aria-pressed={viewMode === "restaurants"}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-all cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-all cursor-pointer ${
                   viewMode === "restaurants"
                     ? "bg-stone-900 text-white shadow-2xs"
                     : "text-stone-600 hover:text-stone-900"
@@ -968,6 +1134,20 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
               >
                 <Store className="h-3.5 w-3.5" />
                 <span>🏪 Browse Restaurants</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setViewMode("cook")}
+                aria-pressed={viewMode === "cook"}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-all cursor-pointer ${
+                  viewMode === "cook"
+                    ? "bg-stone-900 text-white shadow-2xs"
+                    : "text-stone-600 hover:text-stone-900"
+                }`}
+              >
+                <Film className="h-3.5 w-3.5 text-orange-700" />
+                <span>🎬 Cook vs Order ({db.recipeVideos.length})</span>
               </button>
             </div>
           </div>
@@ -1001,10 +1181,9 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
             })}
           </div>
 
-          {/* Sort & Paradox / Dietary Filter Bar */}
+          {/* Mode-Specific Filter Bars */}
           {viewMode === "dishes" && (
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-3.5">
-              {/* Paradox, Top Plates & Dietary Toggles */}
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
@@ -1080,7 +1259,6 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
                 )}
               </div>
 
-              {/* Sort Dropdown */}
               <div className="flex items-center gap-2">
                 <ArrowUpDown
                   className="h-3.5 w-3.5 text-stone-500"
@@ -1107,11 +1285,58 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
               </div>
             </div>
           )}
+
+          {viewMode === "cook" && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-3.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { key: "All", label: "All Recipe Formats" },
+                    { key: "Full Masterclass", label: "🔥 Full Masterclasses" },
+                    { key: "60s Short", label: "⚡ 60s Shorts & Reels" },
+                    { key: "Chef Secret", label: "🔬 Chef Secrets" },
+                    { key: "Weeknight", label: "🕒 Easy Weeknight" },
+                  ] as const
+                ).map((tab) => {
+                  const active = recipeFormatFilter === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setRecipeFormatFilter(tab.key)}
+                      aria-pressed={active}
+                      className={`rounded-full px-3 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
+                        active
+                          ? "bg-stone-900 text-white border-stone-900"
+                          : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setSubmitRecipeState({
+                    nonce: Date.now(),
+                    defaultSlug: activeCravingSlug ?? "daal-makhni",
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-orange-700 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-orange-800 transition-colors cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                <span>+ Submit Recipe Video</span>
+              </button>
+            </div>
+          )}
         </section>
 
         {/* Results Summary Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-stone-600 tabular-nums">
-          {viewMode === "dishes" ? (
+          {viewMode === "dishes" && (
             <div>
               Showing{" "}
               <strong className="text-stone-900">{filteredDishes.length}</strong>{" "}
@@ -1125,7 +1350,9 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
                 {trapsTotal} Below-Venue Traps
               </span>
             </div>
-          ) : (
+          )}
+
+          {viewMode === "restaurants" && (
             <div>
               Showing{" "}
               <strong className="text-stone-900">
@@ -1138,11 +1365,28 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
                 : " — click any venue to inspect What to Order vs What to Avoid"}
             </div>
           )}
+
+          {viewMode === "cook" && (
+            <div>
+              Showing{" "}
+              <strong className="text-stone-900">
+                {filteredRecipes.length}
+              </strong>{" "}
+              YouTube, Shorts, Reel & TikTok culinary videos — comparing{" "}
+              <strong className="text-emerald-800">
+                Aussie Home Batch Cost ($AUD)
+              </strong>{" "}
+              against{" "}
+              <strong className="text-stone-900">
+                {selectedCity}&apos;s #1 Local Takeaway Plate
+              </strong>
+            </div>
+          )}
         </div>
 
         {/* Main Discovery Grid */}
-        {viewMode === "dishes" ? (
-          filteredDishes.length > 0 ? (
+        {viewMode === "dishes" &&
+          (filteredDishes.length > 0 ? (
             <section
               aria-label="Ranked dishes"
               className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3"
@@ -1157,6 +1401,9 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
                     restaurant={venue}
                     venueTopDish={topDishByVenueMap.get(venue.id)}
                     partnerListings={db.partnerListings}
+                    recipeSummary={recipeSummaryBySlug.get(
+                      item.canonicalDishSlug
+                    )}
                     cartQty={cartQtyMap.get(item.id) ?? 0}
                     onUpdateCartQty={handleUpdateCartQty}
                     onInspectDish={handleInspectDishFromGrid}
@@ -1185,42 +1432,96 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
                 Reset All Filters
               </button>
             </div>
-          )
-        ) : restaurantEntries.length > 0 ? (
-          <section
-            aria-label="Restaurants directory"
-            className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3"
-          >
-            {restaurantEntries.map(({ venue, matchedDish }) => {
-              const items = db.menuItems.filter(
-                (i) => i.restaurantId === venue.id
-              );
-              return (
-                <RestaurantCard
-                  key={venue.id}
-                  restaurant={venue}
-                  menuItems={items}
-                  highlightedDish={matchedDish}
-                  onInspectVenue={handleInspectVenue}
-                  onInspectDish={handleInspectDishFromGrid}
-                />
-              );
-            })}
-          </section>
-        ) : (
-          <div className="rounded-3xl border border-stone-200 bg-white p-12 text-center space-y-3">
-            <p className="font-editorial text-xl font-bold text-stone-900">
-              No restaurants match your search
-            </p>
-            <button
-              type="button"
-              onClick={clearAllFilters}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-orange-800 cursor-pointer"
+          ))}
+
+        {viewMode === "restaurants" &&
+          (restaurantEntries.length > 0 ? (
+            <section
+              aria-label="Restaurants directory"
+              className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3"
             >
-              Clear Search
-            </button>
-          </div>
-        )}
+              {restaurantEntries.map(({ venue, matchedDish }) => {
+                const items = db.menuItems.filter(
+                  (i) => i.restaurantId === venue.id
+                );
+                return (
+                  <RestaurantCard
+                    key={venue.id}
+                    restaurant={venue}
+                    menuItems={items}
+                    highlightedDish={matchedDish}
+                    onInspectVenue={handleInspectVenue}
+                    onInspectDish={(d) => handleInspectDishFromGrid(d, "order")}
+                  />
+                );
+              })}
+            </section>
+          ) : (
+            <div className="rounded-3xl border border-stone-200 bg-white p-12 text-center space-y-3">
+              <p className="font-editorial text-xl font-bold text-stone-900">
+                No restaurants match your search
+              </p>
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-orange-800 cursor-pointer"
+              >
+                Clear Search
+              </button>
+            </div>
+          ))}
+
+        {viewMode === "cook" &&
+          (filteredRecipes.length > 0 ? (
+            <section
+              aria-label="Cook vs Order recipe videos"
+              className="grid gap-5 lg:grid-cols-2"
+            >
+              {filteredRecipes.map((rv) => (
+                <RecipeVideoCard
+                  key={rv.id}
+                  recipe={rv}
+                  bestLocalMatch={
+                    bestLocalPlateBySlug.get(rv.canonicalDishSlug) ?? null
+                  }
+                  onUpvote={handleRecipeUpvoted}
+                  onAddBestLocalToCart={(menuItemId) =>
+                    handleAddQtyToCart(menuItemId, 1, false)
+                  }
+                  onInspectBestLocalDish={(item) =>
+                    handleInspectDishFromGrid(item, "order")
+                  }
+                />
+              ))}
+            </section>
+          ) : (
+            <div className="rounded-3xl border border-stone-200 bg-white p-12 text-center space-y-3">
+              <p className="font-editorial text-xl font-bold text-stone-900">
+                No recipe videos match your active filters
+              </p>
+              <div className="flex items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className="rounded-xl border border-stone-300 bg-white px-4 py-2.5 text-xs font-semibold text-stone-800 hover:bg-stone-100 cursor-pointer"
+                >
+                  Reset Filters
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSubmitRecipeState({
+                      nonce: Date.now(),
+                      defaultSlug: activeCravingSlug ?? "daal-makhni",
+                    })
+                  }
+                  className="rounded-xl bg-orange-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-orange-800 cursor-pointer"
+                >
+                  + Submit Recipe Video
+                </button>
+              </div>
+            </div>
+          ))}
       </main>
 
       {/* Sticky Mobile Smart Cart Bar */}
@@ -1251,13 +1552,13 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 text-xs text-stone-500 sm:flex-row sm:px-6 lg:px-8">
           <p>
             <strong className="font-editorial text-stone-800">BottomUp</strong>{" "}
-            — Dish-Level Culinary Discovery & Smart Direct Ordering · Sydney
-            (NSW) & Melbourne (VIC) · AUD $
+            — Dish Discovery, Smart Direct Ordering & Cook-at-Home Companion ·
+            Sydney & Melbourne · AUD $
           </p>
           <p className="tabular-nums">
-            {db.restaurants.length} Venues · {db.menuItems.length} Rated Plates
-            · {db.dishReviews.length} Dish Reviews ·{" "}
-            {(db.directOrders ?? []).length} Direct Orders
+            {db.restaurants.length} Venues · {db.menuItems.length} Plates ·{" "}
+            {db.recipeVideos.length} Recipe Videos · {db.dishReviews.length}{" "}
+            Reviews
           </p>
         </div>
       </footer>
@@ -1273,9 +1574,11 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
         onInspectDish={handleInspectDishFromVenueMenu}
       />
 
-      {/* Dish Detail, Partner Price Comparison & Structured Review Drawer */}
+      {/* Dish Detail, 3-Tab Order / Cook vs Order / Reviews Drawer */}
       <DishDetailReviewDrawer
         item={inspectedDish}
+        initialTab={inspectedDishState?.initialTab ?? "order"}
+        openNonce={inspectedDishState?.openNonce ?? 0}
         selectedCity={selectedCity}
         allowDishPicker={allowDishPickerInDrawer}
         returnVenue={returnVenue}
@@ -1284,17 +1587,35 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
         allRestaurants={db.restaurants}
         allReviews={db.dishReviews}
         allPartnerListings={db.partnerListings}
+        allRecipeVideos={db.recipeVideos}
         fulfillmentMode={persistedCart.fulfillmentMode}
         onChangeFulfillmentMode={(mode) =>
           writePersistedCart((prev) => ({ ...prev, fulfillmentMode: mode }))
         }
+        hasDeliveryPass={persistedCart.hasDeliveryPass}
+        onToggleDeliveryPass={() =>
+          writePersistedCart((prev) => ({
+            ...prev,
+            hasDeliveryPass: !prev.hasDeliveryPass,
+          }))
+        }
         cartQty={inspectedDish ? cartQtyMap.get(inspectedDish.id) ?? 0 : 0}
         onAddQtyToCart={handleAddQtyToCart}
-        onSelectDish={(nextDish) => setInspectedDishId(nextDish.id)}
+        onSelectDish={(nextDish) =>
+          setInspectedDishState((prev) => ({
+            dishId: nextDish.id,
+            initialTab: prev?.initialTab ?? "order",
+            openNonce: prev?.openNonce ?? 1,
+          }))
+        }
         onInspectVenue={handleInspectVenue}
         onReviewSubmitted={handleReviewSubmitted}
+        onRecipeUpvoted={handleRecipeUpvoted}
+        onOpenSubmitRecipe={(slug) =>
+          setSubmitRecipeState({ nonce: Date.now(), defaultSlug: slug })
+        }
         onClose={() => {
-          setInspectedDishId(null);
+          setInspectedDishState(null);
           setReturnVenueId(null);
         }}
       />
@@ -1308,6 +1629,13 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
         fulfillmentMode={persistedCart.fulfillmentMode}
         onChangeFulfillmentMode={(mode) =>
           writePersistedCart((prev) => ({ ...prev, fulfillmentMode: mode }))
+        }
+        hasDeliveryPass={persistedCart.hasDeliveryPass}
+        onToggleDeliveryPass={() =>
+          writePersistedCart((prev) => ({
+            ...prev,
+            hasDeliveryPass: !prev.hasDeliveryPass,
+          }))
         }
         selectedStrategy={persistedCart.selectedStrategy}
         onSelectStrategy={(strategy) =>
@@ -1334,17 +1662,36 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
         onLoadMixedSplitPreset={handleLoadMixedSplitPreset}
         onProceedToHandoff={(legs, strategyTitle) => {
           setIsSmartCartOpen(false);
-          setHandoffState({ legs, strategyTitle });
+          setHandoffState({
+            sessionId: Date.now(),
+            legs,
+            strategyTitle,
+          });
         }}
       />
 
-      {/* Multi-Partner Order Transfer & Direct Checkout Modal */}
-      <OrderHandoffModal
-        legs={handoffState?.legs ?? null}
-        strategyTitle={handoffState?.strategyTitle ?? ""}
-        onClose={() => setHandoffState(null)}
-        onDirectOrderPlaced={handleDirectOrderPlaced}
-      />
+      {/* Keyed Multi-Partner Order Transfer & Direct Checkout Modal */}
+      {handoffState && (
+        <OrderHandoffModal
+          key={handoffState.sessionId}
+          legs={handoffState.legs}
+          strategyTitle={handoffState.strategyTitle}
+          onClose={() => setHandoffState(null)}
+          onDirectOrderPlaced={handleDirectOrderPlaced}
+          onClearOrderedItemsAndClose={handleClearOrderedItemsAndClose}
+        />
+      )}
+
+      {/* Keyed Community Recipe Video Submission Modal */}
+      {submitRecipeState && (
+        <SubmitRecipeModal
+          key={submitRecipeState.nonce}
+          isOpen={true}
+          defaultDishSlug={submitRecipeState.defaultSlug}
+          onClose={() => setSubmitRecipeState(null)}
+          onRecipeCreated={handleRecipeCreated}
+        />
+      )}
     </div>
   );
 }
