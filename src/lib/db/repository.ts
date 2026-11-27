@@ -1,6 +1,11 @@
 import {
+  ALL_PLATFORMS,
+  computeVenuePlatformLeg,
+} from "@/lib/cart-optimizer";
+import {
   computeParadoxMetrics,
   recalculateMenuItemAggregates,
+  roundToCents,
   roundToOneDecimal,
 } from "@/lib/domain-math";
 import {
@@ -11,8 +16,10 @@ import {
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/db/supabase-client";
 import {
   BottomUpDatabase,
+  CreateDirectOrderInput,
   CreateReviewInput,
   CreateReviewResult,
+  DirectOrderRecord,
   DishReview,
   OrderChannel,
 } from "@/types/domain";
@@ -299,6 +306,131 @@ export async function createDishReview(
     previousBadgeLabel: previousParadox.badgeLabel,
     newBadgeLabel: newParadox.badgeLabel,
   };
+}
+
+export async function createDirectOrder(
+  input: CreateDirectOrderInput
+): Promise<DirectOrderRecord> {
+  const db = await readLocalJsonDb();
+
+  const venue = db.restaurants.find((r) => r.id === input.restaurantId);
+  if (!venue) {
+    throw new Error("Restaurant not found.");
+  }
+
+  if (!venue.directOrderAvailable) {
+    throw new Error(
+      `${venue.name} has not enabled BottomUp Direct ordering yet.`
+    );
+  }
+
+  const validCartItems = (input.items ?? []).filter(
+    (c) => c && typeof c.menuItemId === "string" && Number(c.quantity) > 0
+  );
+
+  if (validCartItems.length === 0) {
+    throw new Error("Please include at least 1 dish in your direct order.");
+  }
+
+  const menuItemMap = new Map(db.menuItems.map((m) => [m.id, m]));
+  const venueListings = db.partnerListings.filter(
+    (l) => l.restaurantId === venue.id
+  );
+
+  const directLeg = computeVenuePlatformLeg(
+    venue,
+    validCartItems,
+    menuItemMap,
+    venueListings,
+    "BottomUp Direct",
+    input.fulfillmentMode
+  );
+
+  if (!directLeg) {
+    throw new Error(
+      "Unable to price items for BottomUp Direct on this restaurant."
+    );
+  }
+
+  const appTotals = ALL_PLATFORMS.filter((p) => p !== "BottomUp Direct")
+    .map((platform) =>
+      computeVenuePlatformLeg(
+        venue,
+        validCartItems,
+        menuItemMap,
+        venueListings,
+        platform,
+        input.fulfillmentMode
+      )
+    )
+    .filter((leg): leg is NonNullable<typeof leg> => leg !== null)
+    .map((leg) => leg.legTotalAud);
+
+  const highestAppTotal =
+    appTotals.length > 0
+      ? Math.max(...appTotals)
+      : directLeg.legTotalAud;
+
+  const savedVsAggregatorAud = roundToCents(
+    Math.max(0, highestAppTotal - directLeg.legTotalAud)
+  );
+
+  const feeAud = roundToCents(
+    directLeg.deliveryFeeAud +
+      directLeg.smallOrderFeeAud +
+      directLeg.serviceFeeAud
+  );
+
+  const orderRecord: DirectOrderRecord = {
+    id: `ord-${Date.now().toString(36).toUpperCase()}-${Math.random()
+      .toString(36)
+      .slice(2, 5)
+      .toUpperCase()}`,
+    restaurantId: venue.id,
+    customerName: input.customerName.trim() || "Local Diner",
+    fulfillmentType:
+      input.fulfillmentMode === "Pickup" ? "Pickup" : "Direct Delivery",
+    items: directLeg.lines.map((l) => ({
+      menuItemId: l.menuItem.id,
+      name: l.menuItem.name,
+      quantity: l.quantity,
+      unitPriceAud: l.listedUnitPriceAud,
+    })),
+    subtotalAud: directLeg.listedSubtotalAud,
+    feeAud,
+    totalAud: directLeg.legTotalAud,
+    savedVsAggregatorAud,
+    createdAt: new Date().toISOString(),
+  };
+
+  await writeLocalJsonDb({
+    ...db,
+    directOrders: [orderRecord, ...(db.directOrders ?? [])],
+  });
+
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      try {
+        await supabase.from("direct_orders").insert({
+          id: orderRecord.id,
+          restaurant_id: orderRecord.restaurantId,
+          customer_name: orderRecord.customerName,
+          fulfillment_type: orderRecord.fulfillmentType,
+          items: orderRecord.items,
+          subtotal_aud: orderRecord.subtotalAud,
+          fee_aud: orderRecord.feeAud,
+          total_aud: orderRecord.totalAud,
+          saved_vs_aggregator_aud: orderRecord.savedVsAggregatorAud,
+          created_at: orderRecord.createdAt,
+        });
+      } catch {
+        // Local persistence already succeeded
+      }
+    }
+  }
+
+  return orderRecord;
 }
 
 export async function resetDemoState(): Promise<BottomUpDatabase> {

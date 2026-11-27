@@ -6,15 +6,18 @@ import {
   ArrowUpRight,
   Award,
   Clock,
+  Crosshair,
   MapPin,
   Star,
 } from "lucide-react";
 import { computeParadoxMetrics, formatAud } from "@/lib/domain-math";
 import { MenuItem, Restaurant } from "@/types/domain";
+import { ParadoxBadge } from "@/components/ParadoxBadge";
 
 interface RestaurantCardProps {
   restaurant: Restaurant;
   menuItems: MenuItem[];
+  highlightedDish?: MenuItem;
   onInspectVenue: (restaurant: Restaurant) => void;
   onInspectDish: (item: MenuItem) => void;
 }
@@ -22,6 +25,7 @@ interface RestaurantCardProps {
 export function RestaurantCard({
   restaurant,
   menuItems,
+  highlightedDish,
   onInspectVenue,
   onInspectDish,
 }: RestaurantCardProps) {
@@ -33,6 +37,10 @@ export function RestaurantCard({
 
   const lowestParadox = lowestDish
     ? computeParadoxMetrics(lowestDish.dishRating, restaurant.venueRating)
+    : null;
+
+  const highlightedParadox = highlightedDish
+    ? computeParadoxMetrics(highlightedDish.dishRating, restaurant.venueRating)
     : null;
 
   const hiddenGemCount = menuItems.filter(
@@ -91,11 +99,42 @@ export function RestaurantCard({
               {hiddenGemCount > 1 ? "Plates" : "Plate"}
             </span>
           )}
+          {!restaurant.directOrderAvailable && (
+            <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] text-stone-300 border border-white/15">
+              Apps Only
+            </span>
+          )}
         </div>
       </div>
 
       {/* Editorial Story + Menu Intelligence Preview */}
       <div className="flex flex-1 flex-col p-5">
+        {/* Craving / Search Match Spotlight */}
+        {highlightedDish && highlightedParadox && (
+          <button
+            type="button"
+            onClick={() => onInspectDish(highlightedDish)}
+            className="mb-3.5 flex w-full flex-col gap-1.5 rounded-xl border-2 border-orange-300 bg-orange-50/75 p-3 text-left hover:bg-orange-100/60 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-orange-900">
+                <Crosshair className="h-3 w-3 text-orange-700" />
+                Matched Dish Rank
+              </span>
+              <ParadoxBadge paradox={highlightedParadox} size="sm" />
+            </div>
+            <div className="flex items-center justify-between gap-2 tabular-nums">
+              <span className="truncate text-xs font-bold text-stone-900">
+                {highlightedDish.name} ·{" "}
+                {formatAud(highlightedDish.basePriceAud)}
+              </span>
+              <span className="shrink-0 rounded-lg bg-stone-900 px-2 py-0.5 text-xs font-extrabold text-white">
+                {highlightedDish.dishRating.toFixed(1)}★
+              </span>
+            </div>
+          </button>
+        )}
+
         <p className="text-xs leading-relaxed text-stone-600">
           {restaurant.signatureStory}
         </p>

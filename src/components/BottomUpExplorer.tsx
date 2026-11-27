@@ -1,31 +1,50 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
+  ArrowRight,
   ArrowUpDown,
+  Award,
   CheckCircle2,
   FilterX,
   Search,
   ShieldAlert,
+  ShoppingBag,
   Sparkles,
   Store,
   Utensils,
   X,
+  Zap,
 } from "lucide-react";
-import { computeParadoxMetrics } from "@/lib/domain-math";
+import { optimizeSmartCart } from "@/lib/cart-optimizer";
+import { computeParadoxMetrics, formatAud } from "@/lib/domain-math";
 import {
   BottomUpDatabase,
+  CartItem,
   CityFilter,
   CreateReviewResult,
   DietaryTag,
+  DirectOrderRecord,
+  FulfillmentMode,
   MenuItem,
+  PartnerPlatform,
   Restaurant,
+  VenuePlatformLeg,
 } from "@/types/domain";
 import { Navbar } from "@/components/Navbar";
 import { DishCard } from "@/components/DishCard";
 import { RestaurantCard } from "@/components/RestaurantCard";
 import { VenueMenuDrawer } from "@/components/VenueMenuDrawer";
 import { DishDetailReviewDrawer } from "@/components/DishDetailReviewDrawer";
+import { SmartCartDrawer } from "@/components/SmartCartDrawer";
+import { OrderHandoffModal } from "@/components/OrderHandoffModal";
 
 interface BottomUpExplorerProps {
   initialData: BottomUpDatabase;
@@ -37,6 +56,65 @@ type SortOption =
   | "biggest-gem"
   | "lowest-price"
   | "most-reviewed";
+
+const CITY_STORAGE_KEY = "bottomup_selected_city_v1";
+const CART_STORAGE_KEY = "bottomup_smart_cart_v1";
+const STORAGE_EVENT_NAME = "bottomup-local-storage";
+
+interface PersistedCartState {
+  items: CartItem[];
+  fulfillmentMode: FulfillmentMode;
+  selectedStrategy: "split" | "single";
+  selectedSinglePlatform: PartnerPlatform | null;
+}
+
+const DEFAULT_CART_STATE: PersistedCartState = {
+  items: [],
+  fulfillmentMode: "Delivery",
+  selectedStrategy: "split",
+  selectedSinglePlatform: null,
+};
+
+const DEFAULT_CART_JSON = JSON.stringify(DEFAULT_CART_STATE);
+
+function subscribeLocalStorage(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const handler = () => callback();
+  window.addEventListener("storage", handler);
+  window.addEventListener(STORAGE_EVENT_NAME, handler);
+  return () => {
+    window.removeEventListener("storage", handler);
+    window.removeEventListener(STORAGE_EVENT_NAME, handler);
+  };
+}
+
+function getCityClientSnapshot(): CityFilter {
+  try {
+    const raw = window.localStorage.getItem(CITY_STORAGE_KEY);
+    if (raw === "Sydney" || raw === "Melbourne" || raw === "All Australia") {
+      return raw;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return "All Australia";
+}
+
+function getCityServerSnapshot(): CityFilter {
+  return "All Australia";
+}
+
+function getCartClientSnapshot(): string {
+  try {
+    return window.localStorage.getItem(CART_STORAGE_KEY) ?? DEFAULT_CART_JSON;
+  } catch {
+    return DEFAULT_CART_JSON;
+  }
+}
+
+function getCartServerSnapshot(): string {
+  return DEFAULT_CART_JSON;
+}
 
 const QUICK_CRAVING_CHIPS = [
   { slug: "daal-makhni", label: "🔥 Daal Makhni" },
@@ -56,21 +134,95 @@ const DIETARY_FILTER_PILLS: { tag: DietaryTag; label: string }[] = [
 
 export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
   const [db, setDb] = useState<BottomUpDatabase>(initialData);
-  const [selectedCity, setSelectedCity] = useState<CityFilter>("All Australia");
+
+  // SSR-safe, lint-clean localStorage synchronization via useSyncExternalStore
+  const selectedCity = useSyncExternalStore(
+    subscribeLocalStorage,
+    getCityClientSnapshot,
+    getCityServerSnapshot
+  );
+
+  const setSelectedCity = useCallback((nextCity: CityFilter) => {
+    try {
+      window.localStorage.setItem(CITY_STORAGE_KEY, nextCity);
+      window.dispatchEvent(new Event(STORAGE_EVENT_NAME));
+    } catch {
+      // Ignore storage write errors
+    }
+  }, []);
+
+  const rawCartJson = useSyncExternalStore(
+    subscribeLocalStorage,
+    getCartClientSnapshot,
+    getCartServerSnapshot
+  );
+
+  const persistedCart: PersistedCartState = useMemo(() => {
+    try {
+      const parsed = JSON.parse(rawCartJson) as Partial<PersistedCartState>;
+      return {
+        items: Array.isArray(parsed.items) ? parsed.items : [],
+        fulfillmentMode:
+          parsed.fulfillmentMode === "Pickup" ? "Pickup" : "Delivery",
+        selectedStrategy:
+          parsed.selectedStrategy === "single" ? "single" : "split",
+        selectedSinglePlatform: parsed.selectedSinglePlatform ?? null,
+      };
+    } catch {
+      return DEFAULT_CART_STATE;
+    }
+  }, [rawCartJson]);
+
+  const writePersistedCart = useCallback(
+    (updater: (prev: PersistedCartState) => PersistedCartState) => {
+      try {
+        const currentRaw =
+          window.localStorage.getItem(CART_STORAGE_KEY) ?? DEFAULT_CART_JSON;
+        let current: PersistedCartState = DEFAULT_CART_STATE;
+        try {
+          const p = JSON.parse(currentRaw) as Partial<PersistedCartState>;
+          current = {
+            items: Array.isArray(p.items) ? p.items : [],
+            fulfillmentMode:
+              p.fulfillmentMode === "Pickup" ? "Pickup" : "Delivery",
+            selectedStrategy:
+              p.selectedStrategy === "single" ? "single" : "split",
+            selectedSinglePlatform: p.selectedSinglePlatform ?? null,
+          };
+        } catch {
+          current = DEFAULT_CART_STATE;
+        }
+        const next = updater(current);
+        window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(next));
+        window.dispatchEvent(new Event(STORAGE_EVENT_NAME));
+      } catch {
+        // Ignore storage write errors
+      }
+    },
+    []
+  );
+
   const [viewMode, setViewMode] = useState<ViewMode>("dishes");
   const [searchQuery, setSearchQuery] = useState("");
   const [activeCravingSlug, setActiveCravingSlug] = useState<string | null>(
     null
   );
   const [sortBy, setSortBy] = useState<SortOption>("highest-dish");
+  const [topPlatesOnly, setTopPlatesOnly] = useState(false);
   const [hiddenGemsOnly, setHiddenGemsOnly] = useState(false);
   const [hideOverhypedTraps, setHideOverhypedTraps] = useState(false);
   const [selectedDietary, setSelectedDietary] = useState<DietaryTag[]>([]);
 
-  // Active modals/drawers
+  // Active modals/drawers + return breadcrumb state
   const [inspectedVenueId, setInspectedVenueId] = useState<string | null>(null);
+  const [returnVenueId, setReturnVenueId] = useState<string | null>(null);
   const [inspectedDishId, setInspectedDishId] = useState<string | null>(null);
   const [allowDishPickerInDrawer, setAllowDishPickerInDrawer] = useState(false);
+  const [isSmartCartOpen, setIsSmartCartOpen] = useState(false);
+  const [handoffState, setHandoffState] = useState<{
+    legs: VenuePlatformLeg[];
+    strategyTitle: string;
+  } | null>(null);
 
   // Reset Demo feedback
   const [isResetting, setIsResetting] = useState(false);
@@ -104,6 +256,128 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     [db.restaurants]
   );
 
+  // Highest-rated dish per restaurant (used for Overhyped Trap context notes)
+  const topDishByVenueMap = useMemo(() => {
+    const map = new Map<string, MenuItem>();
+    for (const item of db.menuItems) {
+      const existing = map.get(item.restaurantId);
+      if (!existing || item.dishRating > existing.dishRating) {
+        map.set(item.restaurantId, item);
+      }
+    }
+    return map;
+  }, [db.menuItems]);
+
+  // Reconcile cart items against valid menu item IDs
+  const validCartItems = useMemo(() => {
+    const validIds = new Set(db.menuItems.map((m) => m.id));
+    return persistedCart.items.filter(
+      (ci) => validIds.has(ci.menuItemId) && ci.quantity > 0
+    );
+  }, [persistedCart.items, db.menuItems]);
+
+  const cartQtyMap = useMemo(
+    () => new Map(validCartItems.map((c) => [c.menuItemId, c.quantity])),
+    [validCartItems]
+  );
+
+  const cartOptimization = useMemo(
+    () =>
+      optimizeSmartCart(
+        validCartItems,
+        db.restaurants,
+        db.menuItems,
+        db.partnerListings,
+        persistedCart.fulfillmentMode
+      ),
+    [
+      validCartItems,
+      db.restaurants,
+      db.menuItems,
+      db.partnerListings,
+      persistedCart.fulfillmentMode,
+    ]
+  );
+
+  const handleUpdateCartQty = useCallback(
+    (menuItemId: string, nextQty: number) => {
+      writePersistedCart((prev) => {
+        const clamped = Math.max(0, Math.min(20, Math.floor(nextQty)));
+        const existingIdx = prev.items.findIndex(
+          (i) => i.menuItemId === menuItemId
+        );
+        const nextItems = [...prev.items];
+        if (clamped === 0) {
+          if (existingIdx !== -1) nextItems.splice(existingIdx, 1);
+        } else if (existingIdx !== -1) {
+          nextItems[existingIdx] = { menuItemId, quantity: clamped };
+        } else {
+          nextItems.push({ menuItemId, quantity: clamped });
+        }
+        return { ...prev, items: nextItems };
+      });
+    },
+    [writePersistedCart]
+  );
+
+  const handleAddQtyToCart = useCallback(
+    (menuItemId: string, deltaQty: number, openCartAfter = false) => {
+      writePersistedCart((prev) => {
+        const current =
+          prev.items.find((i) => i.menuItemId === menuItemId)?.quantity ?? 0;
+        const nextQty = Math.max(1, Math.min(20, current + deltaQty));
+        const filtered = prev.items.filter((i) => i.menuItemId !== menuItemId);
+        return {
+          ...prev,
+          items: [...filtered, { menuItemId, quantity: nextQty }],
+        };
+      });
+      if (openCartAfter) {
+        setInspectedDishId(null);
+        setInspectedVenueId(null);
+        setIsSmartCartOpen(true);
+      }
+    },
+    [writePersistedCart]
+  );
+
+  const handleLoadDaalParadoxPreset = useCallback(() => {
+    const isMelb = selectedCity === "Melbourne";
+    const presetItems: CartItem[] = isMelb
+      ? [
+          { menuItemId: "item-flinders-butter-chicken", quantity: 1 },
+          { menuItemId: "item-brunswick-daal", quantity: 1 },
+          { menuItemId: "item-brunswick-naan", quantity: 2 },
+        ]
+      : [
+          { menuItemId: "item-crown-butter-chicken", quantity: 1 },
+          { menuItemId: "item-glebe-daal", quantity: 1 },
+          { menuItemId: "item-glebe-naan", quantity: 2 },
+        ];
+
+    writePersistedCart((prev) => ({
+      ...prev,
+      items: presetItems,
+      fulfillmentMode: "Delivery",
+      selectedStrategy: "split",
+    }));
+    setIsSmartCartOpen(true);
+  }, [selectedCity, writePersistedCart]);
+
+  const handleLoadMixedSplitPreset = useCallback(() => {
+    writePersistedCart((prev) => ({
+      ...prev,
+      items: [
+        { menuItemId: "item-glebe-daal", quantity: 1 },
+        { menuItemId: "item-glebe-naan", quantity: 2 },
+        { menuItemId: "item-oxford-lamb", quantity: 1 },
+      ],
+      fulfillmentMode: "Delivery",
+      selectedStrategy: "split",
+    }));
+    setIsSmartCartOpen(true);
+  }, [writePersistedCart]);
+
   const toggleDietary = (tag: DietaryTag) => {
     setSelectedDietary((prev) =>
       prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
@@ -113,6 +387,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
   const clearAllFilters = () => {
     setSearchQuery("");
     setActiveCravingSlug(null);
+    setTopPlatesOnly(false);
     setHiddenGemsOnly(false);
     setHideOverhypedTraps(false);
     setSelectedDietary([]);
@@ -123,6 +398,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     setViewMode("dishes");
     setActiveCravingSlug("daal-makhni");
     setSearchQuery("");
+    setTopPlatesOnly(false);
     setHiddenGemsOnly(false);
     setHideOverhypedTraps(false);
     setSelectedDietary([]);
@@ -141,6 +417,10 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
       }
 
       if (activeCravingSlug && item.canonicalDishSlug !== activeCravingSlug) {
+        return false;
+      }
+
+      if (topPlatesOnly && item.dishRating < 4.5) {
         return false;
       }
 
@@ -224,6 +504,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     restaurantMap,
     selectedCity,
     activeCravingSlug,
+    topPlatesOnly,
     hiddenGemsOnly,
     hideOverhypedTraps,
     selectedDietary,
@@ -231,44 +512,69 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     sortBy,
   ]);
 
-  const filteredRestaurants = useMemo(() => {
+  // Craving-aware restaurant filtering & sorting
+  const restaurantEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return db.restaurants
-      .filter((venue) => {
-        if (selectedCity !== "All Australia" && venue.city !== selectedCity) {
-          return false;
+    const entries: { venue: Restaurant; matchedDish?: MenuItem }[] = [];
+
+    for (const venue of db.restaurants) {
+      if (selectedCity !== "All Australia" && venue.city !== selectedCity) {
+        continue;
+      }
+
+      const venueDishes = db.menuItems.filter(
+        (i) => i.restaurantId === venue.id
+      );
+
+      let matchedDish: MenuItem | undefined;
+
+      if (activeCravingSlug) {
+        const cravingMatches = venueDishes
+          .filter((i) => i.canonicalDishSlug === activeCravingSlug)
+          .sort((a, b) => b.dishRating - a.dishRating);
+        if (cravingMatches.length === 0) continue;
+        matchedDish = cravingMatches[0];
+      }
+
+      if (q.length > 0) {
+        const matchingDishesForQuery = venueDishes
+          .filter((d) =>
+            `${d.name} ${d.canonicalDishName} ${d.topSentimentTags.join(" ")}`
+              .toLowerCase()
+              .includes(q)
+          )
+          .sort((a, b) => b.dishRating - a.dishRating);
+
+        const venueHaystack = [
+          venue.name,
+          venue.suburb,
+          venue.city,
+          venue.signatureStory,
+          ...venue.cuisineTypes,
+          ...venueDishes.map((d) => d.name),
+        ]
+          .join(" ")
+          .toLowerCase();
+
+        if (!venueHaystack.includes(q)) continue;
+        if (!matchedDish && matchingDishesForQuery.length > 0) {
+          matchedDish = matchingDishesForQuery[0];
         }
+      }
 
-        const venueDishes = db.menuItems.filter(
-          (i) => i.restaurantId === venue.id
-        );
+      entries.push({ venue, matchedDish });
+    }
 
-        if (
-          activeCravingSlug &&
-          !venueDishes.some((i) => i.canonicalDishSlug === activeCravingSlug)
-        ) {
-          return false;
+    entries.sort((a, b) => {
+      if (a.matchedDish && b.matchedDish) {
+        if (b.matchedDish.dishRating !== a.matchedDish.dishRating) {
+          return b.matchedDish.dishRating - a.matchedDish.dishRating;
         }
+      }
+      return b.venue.venueRating - a.venue.venueRating;
+    });
 
-        if (q.length > 0) {
-          const dishNames = venueDishes.map((d) => d.name).join(" ");
-          const haystack = [
-            venue.name,
-            venue.suburb,
-            venue.city,
-            venue.signatureStory,
-            ...venue.cuisineTypes,
-            dishNames,
-          ]
-            .join(" ")
-            .toLowerCase();
-
-          if (!haystack.includes(q)) return false;
-        }
-
-        return true;
-      })
-      .sort((a, b) => b.venueRating - a.venueRating);
+    return entries;
   }, [
     db.restaurants,
     db.menuItems,
@@ -281,25 +587,53 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     ? restaurantMap.get(inspectedVenueId) ?? null
     : null;
 
+  const returnVenue: Restaurant | null = returnVenueId
+    ? restaurantMap.get(returnVenueId) ?? null
+    : null;
+
   const inspectedDish: MenuItem | null = inspectedDishId
     ? db.menuItems.find((i) => i.id === inspectedDishId) ?? null
     : null;
 
   const handleOpenQuickRate = () => {
-    const defaultDish = filteredDishes[0] ?? db.menuItems[0];
+    const cityScopedFirst = db.menuItems.find((m) => {
+      const v = restaurantMap.get(m.restaurantId);
+      return (
+        v && (selectedCity === "All Australia" || v.city === selectedCity)
+      );
+    });
+    const defaultDish = filteredDishes[0] ?? cityScopedFirst ?? db.menuItems[0];
     if (defaultDish) {
+      setReturnVenueId(null);
       setAllowDishPickerInDrawer(true);
       setInspectedDishId(defaultDish.id);
     }
   };
 
-  const handleInspectDish = (item: MenuItem) => {
+  const handleInspectDishFromGrid = (item: MenuItem) => {
+    setReturnVenueId(null);
     setAllowDishPickerInDrawer(false);
     setInspectedDishId(item.id);
   };
 
+  const handleInspectDishFromVenueMenu = (item: MenuItem) => {
+    setReturnVenueId(inspectedVenueId);
+    setInspectedVenueId(null);
+    setAllowDishPickerInDrawer(false);
+    setInspectedDishId(item.id);
+  };
+
+  const handleBackToVenueMenu = () => {
+    if (!returnVenueId) return;
+    const targetVenueId = returnVenueId;
+    setInspectedDishId(null);
+    setReturnVenueId(null);
+    setInspectedVenueId(targetVenueId);
+  };
+
   const handleInspectVenue = (venue: Restaurant) => {
     setInspectedDishId(null);
+    setReturnVenueId(null);
     setInspectedVenueId(venue.id);
   };
 
@@ -314,15 +648,35 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     }));
   };
 
+  const handleDirectOrderPlaced = (order: DirectOrderRecord) => {
+    setDb((prev) => ({
+      ...prev,
+      directOrders: [order, ...(prev.directOrders ?? [])],
+      lastUpdatedAt: new Date().toISOString(),
+    }));
+    setToastBanner(
+      `Direct Order #${order.id} confirmed! Saved ${formatAud(
+        order.savedVsAggregatorAud
+      )} in app fees.`
+    );
+    setTimeout(() => setToastBanner(null), 5000);
+  };
+
   const handleResetDemo = async () => {
     setIsResetting(true);
     try {
       const res = await fetch("/api/demo/reset", { method: "POST" });
       const payload = await res.json();
       if (res.ok && payload.ok && payload.data) {
-        setDb(payload.data as BottomUpDatabase);
+        const nextDb = payload.data as BottomUpDatabase;
+        setDb(nextDb);
+        const validIds = new Set(nextDb.menuItems.map((m) => m.id));
+        writePersistedCart((prev) => ({
+          ...prev,
+          items: prev.items.filter((i) => validIds.has(i.menuItemId)),
+        }));
         setToastBanner(
-          "Demo database reset to fresh Sydney & Melbourne seed ratings."
+          "Demo database reset to fresh Sydney & Melbourne seed state."
         );
         setTimeout(() => setToastBanner(null), 4000);
       }
@@ -334,6 +688,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
   const activeFilterCount =
     (searchQuery.trim() ? 1 : 0) +
     (activeCravingSlug ? 1 : 0) +
+    (topPlatesOnly ? 1 : 0) +
     (hiddenGemsOnly ? 1 : 0) +
     (hideOverhypedTraps ? 1 : 0) +
     selectedDietary.length;
@@ -364,12 +719,17 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     [filteredDishes, restaurantMap]
   );
 
+  const isMelbourneHero = selectedCity === "Melbourne";
+
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col pb-16 sm:pb-0">
       <Navbar
         selectedCity={selectedCity}
         onSelectCity={setSelectedCity}
         onOpenQuickRate={handleOpenQuickRate}
+        onOpenCart={() => setIsSmartCartOpen(true)}
+        cartCount={cartOptimization.totalItemsCount}
+        cartBestTotalAud={cartOptimization.splitPartnerPlan.grandTotalAud}
         onResetDemo={handleResetDemo}
         isResetting={isResetting}
         totalDishesCount={db.menuItems.length}
@@ -386,87 +746,154 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
       )}
 
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8 space-y-6">
-        {/* Editorial Hero & "Daal Makhni Paradox" Callout */}
+        {/* Editorial Hero & City-Aware "Daal Makhni Paradox" Callout */}
         <section className="relative overflow-hidden rounded-3xl border border-stone-200 bg-gradient-to-br from-stone-900 via-stone-900 to-amber-950 p-6 text-white shadow-sm sm:p-8">
           <div className="grid gap-6 lg:grid-cols-12 lg:items-center">
-            <div className="lg:col-span-7 space-y-3">
+            <div className="lg:col-span-7 space-y-3.5">
               <div className="inline-flex items-center gap-2 rounded-full bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-300 border border-amber-400/30">
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Dish-Level Culinary Intelligence · Inner Sydney & Melbourne</span>
+                <span>
+                  Dish-Level Discovery & Zero-Commission Smart Cart ·{" "}
+                  {selectedCity}
+                </span>
               </div>
 
               <h1 className="font-editorial text-2xl font-bold leading-tight tracking-tight sm:text-4xl">
-                Stop ordering a 3.3★ dish just because the restaurant sign has
-                4.6★.
+                Stop ordering a {isMelbourneHero ? "3.4★" : "3.3★"} dish just
+                because the restaurant sign has 4.6★.
               </h1>
 
               <p className="max-w-2xl text-xs sm:text-sm leading-relaxed text-stone-300">
                 Google & delivery apps average ambient lighting, cocktails, and
-                40 menu items into one blunt venue score.{" "}
-                <strong className="text-white">BottomUp</strong> ranks every
-                individual plate so you uncover{" "}
+                40 menu items into one blunt venue score — then quietly pad menu
+                prices by 14–18%. <strong className="text-white">BottomUp</strong>{" "}
+                ranks every individual plate and optimizes your basket across{" "}
                 <span className="text-emerald-300 font-semibold">
-                  4.9★ Hidden Gems
+                  0% Commission Restaurant Direct
                 </span>{" "}
-                in humble kitchens and dodge{" "}
-                <span className="text-rose-300 font-semibold">
-                  Overhyped Traps
-                </span>
-                .
+                and major delivery partners.
               </p>
+
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={handleLoadDaalParadoxPreset}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2.5 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-500 transition-colors cursor-pointer"
+                >
+                  <Zap className="h-3.5 w-3.5 text-amber-200" />
+                  <span>
+                    ⚡ Load &ldquo;Daal Paradox&rdquo; 2-Venue Feast
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={activateDaalParadoxSpotlight}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2.5 text-xs font-bold text-stone-100 border border-white/20 hover:bg-white/20 transition-colors cursor-pointer"
+                >
+                  <span>
+                    Compare{" "}
+                    {selectedCity === "All Australia"
+                      ? "All 7"
+                      : isMelbourneHero
+                      ? "Melbourne's 3"
+                      : "Sydney's 4"}{" "}
+                    Daal Makhnis →
+                  </span>
+                </button>
+              </div>
             </div>
 
-            {/* Live Daal Makhni Paradox Explainer Card */}
+            {/* City-Aware Live Daal Makhni Paradox Explainer Card */}
             <div className="lg:col-span-5 rounded-2xl bg-white/10 backdrop-blur-sm p-4 border border-white/15 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                  The Daal Makhni Paradox · Live Proof
+                  The Daal Makhni Paradox ·{" "}
+                  {isMelbourneHero ? "Melbourne" : "Sydney"} Proof
                 </span>
                 <span className="text-[11px] text-stone-300 tabular-nums">
-                  2.6 km apart in Sydney
+                  {isMelbourneHero
+                    ? "2.1 km apart in Melbourne"
+                    : "2.6 km apart in Sydney"}
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5 text-xs tabular-nums">
-                <div className="rounded-xl bg-rose-950/65 p-3 border border-rose-400/30">
-                  <div className="text-[11px] text-rose-200 font-semibold">
-                    Crown St Spice Room
+              {isMelbourneHero ? (
+                <div className="grid grid-cols-2 gap-2.5 text-xs tabular-nums">
+                  <div className="rounded-xl bg-rose-950/65 p-3 border border-rose-400/30">
+                    <div className="text-[11px] text-rose-200 font-semibold">
+                      Flinders Lane Pavilion
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-stone-300">
+                      Venue: <strong className="text-white">4.6★</strong>{" "}
+                      (Butter Chicken 4.9★)
+                    </div>
+                    <div className="mt-2 text-sm font-extrabold text-rose-300">
+                      Daal: 3.4★ (-1.2★)
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-rose-200/90">
+                      $27.50 · “Rushed Simmer”
+                    </div>
                   </div>
-                  <div className="mt-0.5 text-[11px] text-stone-300">
-                    Venue: <strong className="text-white">4.6★</strong> (Butter
-                    Chicken 4.9★)
-                  </div>
-                  <div className="mt-2 text-sm font-extrabold text-rose-300">
-                    Daal: 3.3★ (-1.3★)
-                  </div>
-                  <div className="mt-0.5 text-[10px] text-rose-200/90">
-                    $26.00 · “Watery Gravy”
-                  </div>
-                </div>
 
-                <div className="rounded-xl bg-emerald-950/65 p-3 border border-emerald-400/35">
-                  <div className="text-[11px] text-emerald-200 font-semibold">
-                    Glebe Point Dhaba
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-stone-300">
-                    Venue: <strong className="text-white">3.9★</strong> (Modest
-                    canteen)
-                  </div>
-                  <div className="mt-2 text-sm font-extrabold text-emerald-300">
-                    Daal: 4.9★ (+1.0★)
-                  </div>
-                  <div className="mt-0.5 text-[10px] text-emerald-200/90">
-                    $19.50 · “24hr Coal Smoke”
+                  <div className="rounded-xl bg-emerald-950/65 p-3 border border-emerald-400/35">
+                    <div className="text-[11px] text-emerald-200 font-semibold">
+                      Brunswick St Charcoal
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-stone-300">
+                      Venue: <strong className="text-white">4.0★</strong>{" "}
+                      (Fitzroy storefront)
+                    </div>
+                    <div className="mt-2 text-sm font-extrabold text-emerald-300">
+                      Daal: 4.9★ (+0.9★)
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-emerald-200/90">
+                      $20.00 · “24hr Ironbark Smoke”
+                    </div>
                   </div>
                 </div>
-              </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2.5 text-xs tabular-nums">
+                  <div className="rounded-xl bg-rose-950/65 p-3 border border-rose-400/30">
+                    <div className="text-[11px] text-rose-200 font-semibold">
+                      Crown St Spice Room
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-stone-300">
+                      Venue: <strong className="text-white">4.6★</strong>{" "}
+                      (Butter Chicken 4.9★)
+                    </div>
+                    <div className="mt-2 text-sm font-extrabold text-rose-300">
+                      Daal: 3.3★ (-1.3★)
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-rose-200/90">
+                      $26.00 · “Watery Gravy”
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl bg-emerald-950/65 p-3 border border-emerald-400/35">
+                    <div className="text-[11px] text-emerald-200 font-semibold">
+                      Glebe Point Dhaba
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-stone-300">
+                      Venue: <strong className="text-white">3.9★</strong>{" "}
+                      (Modest canteen)
+                    </div>
+                    <div className="mt-2 text-sm font-extrabold text-emerald-300">
+                      Daal: 4.9★ (+1.0★)
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-emerald-200/90">
+                      $19.50 · “24hr Coal Smoke”
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <button
                 type="button"
                 onClick={activateDaalParadoxSpotlight}
                 className="w-full rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-extrabold text-stone-950 hover:bg-amber-300 transition-colors cursor-pointer"
               >
-                Compare All 7 Daal Makhnis Across Sydney & Melbourne →
+                Inspect Every Daal Makhni Side-by-Side →
               </button>
             </div>
           </div>
@@ -577,8 +1004,22 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
           {/* Sort & Paradox / Dietary Filter Bar */}
           {viewMode === "dishes" && (
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-3.5">
-              {/* Paradox & Dietary Toggles */}
+              {/* Paradox, Top Plates & Dietary Toggles */}
               <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setTopPlatesOnly((v) => !v)}
+                  aria-pressed={topPlatesOnly}
+                  className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
+                    topPlatesOnly
+                      ? "bg-amber-600 text-white border-amber-600"
+                      : "bg-amber-50/80 text-amber-950 border-amber-300 hover:bg-amber-100"
+                  }`}
+                >
+                  <Award className="h-3.5 w-3.5" />
+                  <span>⭐ 4.5★+ Top Plates</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => setHiddenGemsOnly((v) => !v)}
@@ -688,11 +1129,13 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
             <div>
               Showing{" "}
               <strong className="text-stone-900">
-                {filteredRestaurants.length}
+                {restaurantEntries.length}
               </strong>{" "}
-              {filteredRestaurants.length === 1 ? "restaurant" : "restaurants"}{" "}
-              in <strong className="text-stone-900">{selectedCity}</strong> —
-              click any venue to inspect What to Order vs What to Avoid
+              {restaurantEntries.length === 1 ? "restaurant" : "restaurants"}{" "}
+              in <strong className="text-stone-900">{selectedCity}</strong>
+              {activeCravingSlug || searchQuery.trim()
+                ? " — ranked by matching dish rating!"
+                : " — click any venue to inspect What to Order vs What to Avoid"}
             </div>
           )}
         </div>
@@ -712,7 +1155,11 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
                     key={item.id}
                     item={item}
                     restaurant={venue}
-                    onInspectDish={handleInspectDish}
+                    venueTopDish={topDishByVenueMap.get(venue.id)}
+                    partnerListings={db.partnerListings}
+                    cartQty={cartQtyMap.get(item.id) ?? 0}
+                    onUpdateCartQty={handleUpdateCartQty}
+                    onInspectDish={handleInspectDishFromGrid}
                     onInspectVenue={handleInspectVenue}
                   />
                 );
@@ -739,12 +1186,12 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
               </button>
             </div>
           )
-        ) : filteredRestaurants.length > 0 ? (
+        ) : restaurantEntries.length > 0 ? (
           <section
             aria-label="Restaurants directory"
             className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3"
           >
-            {filteredRestaurants.map((venue) => {
+            {restaurantEntries.map(({ venue, matchedDish }) => {
               const items = db.menuItems.filter(
                 (i) => i.restaurantId === venue.id
               );
@@ -753,8 +1200,9 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
                   key={venue.id}
                   restaurant={venue}
                   menuItems={items}
+                  highlightedDish={matchedDish}
                   onInspectVenue={handleInspectVenue}
-                  onInspectDish={handleInspectDish}
+                  onInspectDish={handleInspectDishFromGrid}
                 />
               );
             })}
@@ -775,17 +1223,41 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
         )}
       </main>
 
+      {/* Sticky Mobile Smart Cart Bar */}
+      {cartOptimization.totalItemsCount > 0 && (
+        <div className="fixed bottom-0 inset-x-0 z-30 border-t border-stone-300 bg-stone-900 p-3 text-white shadow-xl sm:hidden">
+          <button
+            type="button"
+            onClick={() => setIsSmartCartOpen(true)}
+            className="flex w-full items-center justify-between rounded-xl bg-emerald-700 px-4 py-3 text-xs font-extrabold text-white tabular-nums cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2">
+              <ShoppingBag className="h-4 w-4 text-amber-300" />
+              <span>
+                Smart Cart ({cartOptimization.totalItemsCount}) · Best{" "}
+                {formatAud(cartOptimization.splitPartnerPlan.grandTotalAud)}
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              Optimize
+              <ArrowRight className="h-4 w-4" />
+            </span>
+          </button>
+        </div>
+      )}
+
       {/* Editorial Footer */}
       <footer className="mt-12 border-t border-stone-200 bg-white py-6">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 text-xs text-stone-500 sm:flex-row sm:px-6 lg:px-8">
           <p>
             <strong className="font-editorial text-stone-800">BottomUp</strong>{" "}
-            — Dish-Level Culinary Discovery · Inner Sydney (NSW) & Inner
-            Melbourne (VIC) · Prices in AUD $
+            — Dish-Level Culinary Discovery & Smart Direct Ordering · Sydney
+            (NSW) & Melbourne (VIC) · AUD $
           </p>
           <p className="tabular-nums">
             {db.restaurants.length} Venues · {db.menuItems.length} Rated Plates
-            · {db.dishReviews.length} Diner Dish Reviews
+            · {db.dishReviews.length} Dish Reviews ·{" "}
+            {(db.directOrders ?? []).length} Direct Orders
           </p>
         </div>
       </footer>
@@ -794,24 +1266,84 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
       <VenueMenuDrawer
         restaurant={inspectedVenue}
         menuItems={db.menuItems}
+        partnerListings={db.partnerListings}
+        cartQtyMap={cartQtyMap}
+        onUpdateCartQty={handleUpdateCartQty}
         onClose={() => setInspectedVenueId(null)}
-        onInspectDish={(dish) => {
-          setInspectedVenueId(null);
-          handleInspectDish(dish);
-        }}
+        onInspectDish={handleInspectDishFromVenueMenu}
       />
 
-      {/* Dish Detail & Structured Review Drawer */}
+      {/* Dish Detail, Partner Price Comparison & Structured Review Drawer */}
       <DishDetailReviewDrawer
         item={inspectedDish}
+        selectedCity={selectedCity}
         allowDishPicker={allowDishPickerInDrawer}
+        returnVenue={returnVenue}
+        onBackToVenue={handleBackToVenueMenu}
         allMenuItems={db.menuItems}
         allRestaurants={db.restaurants}
         allReviews={db.dishReviews}
+        allPartnerListings={db.partnerListings}
+        fulfillmentMode={persistedCart.fulfillmentMode}
+        onChangeFulfillmentMode={(mode) =>
+          writePersistedCart((prev) => ({ ...prev, fulfillmentMode: mode }))
+        }
+        cartQty={inspectedDish ? cartQtyMap.get(inspectedDish.id) ?? 0 : 0}
+        onAddQtyToCart={handleAddQtyToCart}
         onSelectDish={(nextDish) => setInspectedDishId(nextDish.id)}
         onInspectVenue={handleInspectVenue}
         onReviewSubmitted={handleReviewSubmitted}
-        onClose={() => setInspectedDishId(null)}
+        onClose={() => {
+          setInspectedDishId(null);
+          setReturnVenueId(null);
+        }}
+      />
+
+      {/* Smart Cart Dual-Strategy Optimizer Drawer */}
+      <SmartCartDrawer
+        isOpen={isSmartCartOpen}
+        onClose={() => setIsSmartCartOpen(false)}
+        selectedCity={selectedCity}
+        cartItems={validCartItems}
+        fulfillmentMode={persistedCart.fulfillmentMode}
+        onChangeFulfillmentMode={(mode) =>
+          writePersistedCart((prev) => ({ ...prev, fulfillmentMode: mode }))
+        }
+        selectedStrategy={persistedCart.selectedStrategy}
+        onSelectStrategy={(strategy) =>
+          writePersistedCart((prev) => ({
+            ...prev,
+            selectedStrategy: strategy,
+          }))
+        }
+        selectedSinglePlatform={persistedCart.selectedSinglePlatform}
+        onSelectSinglePlatform={(platform) =>
+          writePersistedCart((prev) => ({
+            ...prev,
+            selectedSinglePlatform: platform,
+          }))
+        }
+        optimization={cartOptimization}
+        allMenuItems={db.menuItems}
+        allRestaurants={db.restaurants}
+        onUpdateQty={handleUpdateCartQty}
+        onClearCart={() =>
+          writePersistedCart((prev) => ({ ...prev, items: [] }))
+        }
+        onLoadDaalParadoxPreset={handleLoadDaalParadoxPreset}
+        onLoadMixedSplitPreset={handleLoadMixedSplitPreset}
+        onProceedToHandoff={(legs, strategyTitle) => {
+          setIsSmartCartOpen(false);
+          setHandoffState({ legs, strategyTitle });
+        }}
+      />
+
+      {/* Multi-Partner Order Transfer & Direct Checkout Modal */}
+      <OrderHandoffModal
+        legs={handoffState?.legs ?? null}
+        strategyTitle={handoffState?.strategyTitle ?? ""}
+        onClose={() => setHandoffState(null)}
+        onDirectOrderPlaced={handleDirectOrderPlaced}
       />
     </div>
   );

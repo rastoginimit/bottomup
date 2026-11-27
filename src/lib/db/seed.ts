@@ -120,7 +120,7 @@ const RESTAURANTS: Restaurant[] = [
     heroGradient: "from-stone-900 via-rose-950 to-amber-950",
     signatureStory:
       "Moody Darlinghurst date-night institution celebrated for Kashmiri lamb and crispy okra fries, though synthetic truffle oil divides diners on its $28 Truffle Daal Makhni.",
-    directOrderAvailable: true,
+    directOrderAvailable: false,
     prepTimeMinutes: 30,
     minimumDirectOrderAud: 30,
     directDeliveryFlatFeeAud: 4.5,
@@ -242,7 +242,7 @@ const RESTAURANTS: Restaurant[] = [
     heroGradient: "from-stone-900 via-amber-950 to-zinc-900",
     signatureStory:
       "Plush bluestone basement on Flinders Lane winning critical acclaim for Cultured Butter Chicken and Kingfish Pani Puri, while its thin, under-simmered House Daal Makhni frustrates purists.",
-    directOrderAvailable: true,
+    directOrderAvailable: false,
     prepTimeMinutes: 28,
     minimumDirectOrderAud: 30,
     directDeliveryFlatFeeAud: 4.5,
@@ -1681,21 +1681,24 @@ function buildPartnerListings(
     const venue = venueMap.get(item.restaurantId);
     const prep = venue?.prepTimeMinutes ?? 22;
 
-    listings.push(
-      {
+    if (venue?.directOrderAvailable) {
+      listings.push({
         id: `pl-${item.id}-direct`,
         menuItemId: item.id,
         restaurantId: item.restaurantId,
         platform: "BottomUp Direct",
         listedPriceAud: item.basePriceAud,
         serviceFeePct: 0,
-        deliveryFeeAud: 0,
-        smallOrderFeeAud: 0,
-        minBasketAud: 0,
+        deliveryFeeAud: venue.directDeliveryFlatFeeAud,
+        smallOrderFeeAud: 2.0,
+        minBasketAud: venue.minimumDirectOrderAud,
         estimatedEtaMinutes: prep,
-        deepLinkUrl: `https://direct.bottomup.com.au/${venue?.slug ?? item.restaurantId}?item=${item.id}`,
-        promoNote: "0% Menu Markup · Zero Service Fee · Direct Kitchen Pickup or Flat Courier",
-      },
+        deepLinkUrl: `https://direct.bottomup.com.au/${venue.slug}?item=${item.id}`,
+        promoNote: `0% Menu Markup · $0 Pickup or $${venue.directDeliveryFlatFeeAud.toFixed(2)} Flat Kitchen Courier`,
+      });
+    }
+
+    listings.push(
       {
         id: `pl-${item.id}-ubereats`,
         menuItemId: item.id,
@@ -2180,6 +2183,7 @@ export function createSeedDatabase(): BottomUpDatabase {
   const partnerListings = buildPartnerListings(computedMenuItems, RESTAURANTS);
 
   return {
+    schemaVersion: 2,
     restaurants: RESTAURANTS,
     menuItems: computedMenuItems,
     dishReviews: allReviews,

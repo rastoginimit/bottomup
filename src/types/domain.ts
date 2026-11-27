@@ -33,6 +33,8 @@ export type PartnerPlatform =
   | "DoorDash"
   | "Menulog";
 
+export type FulfillmentMode = "Delivery" | "Pickup";
+
 export type PlateIllustration =
   | "daal-makhni"
   | "butter-chicken"
@@ -162,6 +164,98 @@ export interface LandedCostBreakdown {
   promoNote?: string;
 }
 
+export interface CartItem {
+  menuItemId: string;
+  quantity: number;
+}
+
+export interface DishPartnerComparisonOption {
+  platform: PartnerPlatform;
+  available: boolean;
+  unavailableReason?: string;
+  quantity: number;
+  baseUnitPriceAud: number;
+  unitListedPriceAud: number;
+  markupPctVsBase: number;
+  subtotalAud: number;
+  serviceFeePct: number;
+  serviceFeeAud: number;
+  deliveryFeeAud: number;
+  smallOrderFeeAud: number;
+  minBasketAud: number;
+  totalLandedAud: number;
+  savingsVsHighestAud: number;
+  estimatedEtaMinutes: number;
+  deepLinkUrl: string;
+  promoNote?: string;
+  isCheapest: boolean;
+  isFastest: boolean;
+  isZeroCommission: boolean;
+}
+
+export interface CartLegLineItem {
+  menuItem: MenuItem;
+  quantity: number;
+  baseUnitPriceAud: number;
+  listedUnitPriceAud: number;
+  lineSubtotalAud: number;
+  lineMarkupAud: number;
+}
+
+export interface VenuePlatformLeg {
+  restaurant: Restaurant;
+  platform: PartnerPlatform;
+  fulfillmentMode: FulfillmentMode;
+  lines: CartLegLineItem[];
+  baseMenuSubtotalAud: number;
+  listedSubtotalAud: number;
+  markupPenaltyAud: number;
+  serviceFeePct: number;
+  serviceFeeAud: number;
+  deliveryFeeAud: number;
+  smallOrderFeeAud: number;
+  minBasketAud: number;
+  legTotalAud: number;
+  highestAppAlternativeAud: number;
+  savedVsHighestAppAud: number;
+  estimatedEtaMinutes: number;
+  deepLinkUrl: string;
+  isZeroCommission: boolean;
+}
+
+export interface SinglePartnerOption {
+  platform: PartnerPlatform;
+  coversAllVenues: boolean;
+  missingVenueNames: string[];
+  legs: VenuePlatformLeg[];
+  subtotalAud: number;
+  totalFeesAndMarkupAud: number;
+  grandTotalAud: number;
+  maxEtaMinutes: number;
+  savingsVsHighestSingleAud: number;
+}
+
+export interface SplitPartnerOptimization {
+  legs: VenuePlatformLeg[];
+  distinctPlatforms: PartnerPlatform[];
+  usesMultiplePlatforms: boolean;
+  grandTotalAud: number;
+  maxEtaMinutes: number;
+  savingsVsBestSingleAud: number;
+  savingsVsHighestSingleAud: number;
+}
+
+export interface SmartCartOptimizationResult {
+  fulfillmentMode: FulfillmentMode;
+  totalItemsCount: number;
+  venueCount: number;
+  singlePartnerOptions: SinglePartnerOption[];
+  bestSinglePartner: SinglePartnerOption | null;
+  highestSinglePartner: SinglePartnerOption | null;
+  splitPartnerPlan: SplitPartnerOptimization;
+  recommendedStrategy: "split" | "single";
+}
+
 export interface RecipeIngredient {
   item: string;
   amount: string;
@@ -248,7 +342,15 @@ export interface DirectOrderRecord {
   createdAt: string;
 }
 
+export interface CreateDirectOrderInput {
+  restaurantId: string;
+  customerName: string;
+  fulfillmentMode: FulfillmentMode;
+  items: CartItem[];
+}
+
 export interface BottomUpDatabase {
+  schemaVersion: number;
   restaurants: Restaurant[];
   menuItems: MenuItem[];
   dishReviews: DishReview[];

@@ -7,24 +7,43 @@ import {
   Clock,
   MapPin,
   MessageSquarePlus,
+  Minus,
+  Plus,
+  ShoppingBag,
   Star,
+  Tag,
   X,
 } from "lucide-react";
+import { getDishCardPriceSummary } from "@/lib/cart-optimizer";
 import { computeParadoxMetrics, formatAud } from "@/lib/domain-math";
-import { MenuCategory, MenuItem, Restaurant } from "@/types/domain";
+import {
+  CONSTRUCTIVE_SENTIMENT_TAGS,
+  MenuCategory,
+  MenuItem,
+  PartnerListing,
+  Restaurant,
+} from "@/types/domain";
 import { DishPlateVisual } from "@/components/DishPlateVisual";
 import { ParadoxBadge } from "@/components/ParadoxBadge";
 
 interface VenueMenuDrawerProps {
   restaurant: Restaurant | null;
   menuItems: MenuItem[];
+  partnerListings: PartnerListing[];
+  cartQtyMap: Map<string, number>;
+  onUpdateCartQty: (menuItemId: string, nextQty: number) => void;
   onClose: () => void;
   onInspectDish: (item: MenuItem) => void;
 }
 
+const CONSTRUCTIVE_SET = new Set<string>(CONSTRUCTIVE_SENTIMENT_TAGS);
+
 export function VenueMenuDrawer({
   restaurant,
   menuItems,
+  partnerListings,
+  cartQtyMap,
+  onUpdateCartQty,
   onClose,
   onInspectDish,
 }: VenueMenuDrawerProps) {
@@ -141,6 +160,15 @@ export function VenueMenuDrawer({
               <Clock className="h-3.5 w-3.5 text-amber-300" />~
               {restaurant.prepTimeMinutes}m prep · ABN {restaurant.abn}
             </span>
+            {restaurant.directOrderAvailable ? (
+              <span className="inline-flex items-center rounded-xl bg-emerald-500/25 px-3 py-1.5 font-semibold text-emerald-100 border border-emerald-400/40 tabular-nums">
+                💚 Direct Ordering Active (${restaurant.directDeliveryFlatFeeAud.toFixed(2)} flat delivery / $0 pickup)
+              </span>
+            ) : (
+              <span className="inline-flex items-center rounded-xl bg-white/10 px-3 py-1.5 text-stone-200 border border-white/15">
+                Partner Delivery Apps Only (Direct Ordering Not Enabled)
+              </span>
+            )}
           </div>
         </div>
 
@@ -273,6 +301,12 @@ export function VenueMenuDrawer({
                 item.dishRating,
                 restaurant.venueRating
               );
+              const priceSummary = getDishCardPriceSummary(
+                item,
+                restaurant,
+                partnerListings
+              );
+              const cartQty = cartQtyMap.get(item.id) ?? 0;
 
               return (
                 <div
@@ -296,14 +330,20 @@ export function VenueMenuDrawer({
                     </div>
 
                     <h4 className="mt-1 text-base font-bold text-stone-900">
-                      {item.name}
+                      <button
+                        type="button"
+                        onClick={() => onInspectDish(item)}
+                        className="hover:text-orange-800 hover:underline text-left cursor-pointer"
+                      >
+                        {item.name}
+                      </button>
                     </h4>
 
                     <p className="mt-1 text-xs text-stone-600 line-clamp-2">
                       {item.description}
                     </p>
 
-                    <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-stone-600 tabular-nums">
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-stone-600 tabular-nums">
                       <span>Taste {item.tasteAvg.toFixed(1)}</span>
                       <span>·</span>
                       <span>Portion {item.portionAvg.toFixed(1)}</span>
@@ -311,14 +351,26 @@ export function VenueMenuDrawer({
                       <span>Value {item.valueAvg.toFixed(1)}</span>
                       <span>·</span>
                       <span>Spice {item.spiceAccuracyAvg.toFixed(1)}</span>
-                      {item.topSentimentTags.slice(0, 2).map((tag) => (
-                        <span
-                          key={tag}
-                          className="rounded-md bg-stone-100 px-2 py-0.5 font-medium text-stone-700"
-                        >
-                          “{tag}”
-                        </span>
-                      ))}
+                      {item.topSentimentTags.slice(0, 2).map((tag) => {
+                        const isWarn = CONSTRUCTIVE_SET.has(tag);
+                        return (
+                          <span
+                            key={tag}
+                            className={`rounded-md px-2 py-0.5 font-medium border ${
+                              isWarn
+                                ? "bg-rose-50 text-rose-800 border-rose-200"
+                                : "bg-emerald-50/70 text-emerald-900 border-emerald-200"
+                            }`}
+                          >
+                            “{tag}”
+                          </span>
+                        );
+                      })}
+                    </div>
+
+                    <div className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 tabular-nums">
+                      <Tag className="h-3 w-3" />
+                      <span>{priceSummary.pillText}</span>
                     </div>
                   </div>
 
@@ -333,14 +385,53 @@ export function VenueMenuDrawer({
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => onInspectDish(item)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-3 py-2 text-xs font-semibold text-white hover:bg-orange-800 transition-colors cursor-pointer"
-                    >
-                      <MessageSquarePlus className="h-3.5 w-3.5 text-amber-300" />
-                      <span>Reviews & Rate</span>
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onInspectDish(item)}
+                        className="inline-flex items-center gap-1 rounded-xl bg-stone-900 px-3 py-2 text-xs font-semibold text-white hover:bg-orange-800 transition-colors cursor-pointer"
+                      >
+                        <MessageSquarePlus className="h-3.5 w-3.5 text-amber-300" />
+                        <span>Inspect</span>
+                      </button>
+
+                      {cartQty > 0 ? (
+                        <div className="inline-flex items-center rounded-xl border-2 border-emerald-700 bg-emerald-50 px-1 py-0.5 tabular-nums">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateCartQty(item.id, cartQty - 1)
+                            }
+                            aria-label={`Decrease ${item.name} quantity`}
+                            className="p-1 text-emerald-900 hover:bg-emerald-200/70 rounded cursor-pointer"
+                          >
+                            <Minus className="h-3.5 w-3.5" />
+                          </button>
+                          <span className="w-5 text-center text-xs font-extrabold text-emerald-950">
+                            {cartQty}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateCartQty(item.id, cartQty + 1)
+                            }
+                            aria-label={`Increase ${item.name} quantity`}
+                            className="p-1 text-emerald-900 hover:bg-emerald-200/70 rounded cursor-pointer"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateCartQty(item.id, 1)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-orange-300 bg-orange-50 px-2.5 py-2 text-xs font-bold text-orange-950 hover:bg-orange-100 transition-colors cursor-pointer"
+                        >
+                          <ShoppingBag className="h-3.5 w-3.5 text-orange-700" />
+                          <span>+ Cart</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );

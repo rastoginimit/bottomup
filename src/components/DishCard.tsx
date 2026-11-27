@@ -2,21 +2,34 @@
 
 import React from "react";
 import {
-  ChevronRight,
   Flame,
   MapPin,
   MessageSquarePlus,
+  Minus,
+  Plus,
+  ShoppingBag,
   Star,
   Store,
+  Tag,
 } from "lucide-react";
+import { getDishCardPriceSummary } from "@/lib/cart-optimizer";
 import { computeParadoxMetrics, formatAud } from "@/lib/domain-math";
-import { CONSTRUCTIVE_SENTIMENT_TAGS, MenuItem, Restaurant } from "@/types/domain";
+import {
+  CONSTRUCTIVE_SENTIMENT_TAGS,
+  MenuItem,
+  PartnerListing,
+  Restaurant,
+} from "@/types/domain";
 import { DishPlateVisual } from "@/components/DishPlateVisual";
 import { ParadoxBadge } from "@/components/ParadoxBadge";
 
 interface DishCardProps {
   item: MenuItem;
   restaurant: Restaurant;
+  venueTopDish?: MenuItem;
+  partnerListings: PartnerListing[];
+  cartQty: number;
+  onUpdateCartQty: (menuItemId: string, nextQty: number) => void;
   onInspectDish: (item: MenuItem) => void;
   onInspectVenue: (restaurant: Restaurant) => void;
 }
@@ -26,12 +39,22 @@ const CONSTRUCTIVE_SET = new Set<string>(CONSTRUCTIVE_SENTIMENT_TAGS);
 export function DishCard({
   item,
   restaurant,
+  venueTopDish,
+  partnerListings,
+  cartQty,
+  onUpdateCartQty,
   onInspectDish,
   onInspectVenue,
 }: DishCardProps) {
   const paradox = computeParadoxMetrics(
     item.dishRating,
     restaurant.venueRating
+  );
+
+  const priceSummary = getDishCardPriceSummary(
+    item,
+    restaurant,
+    partnerListings
   );
 
   const subScores = [
@@ -52,7 +75,7 @@ export function DishCard({
           className="h-full w-full"
         />
 
-        {/* Top-left Suburb + Category */}
+        {/* Top-left Suburb */}
         <div className="absolute top-3 left-3 flex items-center gap-1.5">
           <span className="inline-flex items-center gap-1 rounded-full bg-stone-950/75 backdrop-blur-xs px-2.5 py-1 text-[11px] font-medium text-stone-100 border border-white/15">
             <MapPin className="h-3 w-3 text-amber-400" aria-hidden="true" />
@@ -60,7 +83,7 @@ export function DishCard({
           </span>
         </div>
 
-        {/* Top-right Price AUD */}
+        {/* Top-right Base Price AUD */}
         <div className="absolute top-3 right-3">
           <span className="inline-flex items-center rounded-full bg-white/95 backdrop-blur-xs px-2.5 py-1 text-xs font-bold text-stone-900 shadow-xs tabular-nums border border-stone-200">
             {formatAud(item.basePriceAud)}
@@ -134,7 +157,7 @@ export function DishCard({
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-800 hover:text-orange-800 transition-colors cursor-pointer"
           >
             <Store className="h-3.5 w-3.5 text-stone-500" aria-hidden="true" />
-            <span className="truncate max-w-[180px]">{restaurant.name}</span>
+            <span className="truncate max-w-[175px]">{restaurant.name}</span>
             <span className="text-[11px] font-normal text-orange-700 underline-offset-2 hover:underline">
               Full Menu →
             </span>
@@ -145,13 +168,47 @@ export function DishCard({
           </span>
         </div>
 
+        {/* Overhyped Trap Context Callout explaining WHY the venue rating is high */}
+        {paradox.badgeType === "overhyped-trap" &&
+          venueTopDish &&
+          venueTopDish.id !== item.id && (
+            <button
+              type="button"
+              onClick={() => onInspectDish(venueTopDish)}
+              className="mt-2 rounded-xl border border-rose-200 bg-rose-50/70 px-2.5 py-1.5 text-left text-[11px] font-medium text-rose-900 hover:bg-rose-100/70 transition-colors cursor-pointer tabular-nums"
+            >
+              💡 Venue famed for{" "}
+              <strong>
+                {venueTopDish.dishRating.toFixed(1)}★ {venueTopDish.name}
+              </strong>{" "}
+              — skip this dish →
+            </button>
+          )}
+
+        {/* Partner Price Range / Direct Savings Pill */}
+        <button
+          type="button"
+          onClick={() => onInspectDish(item)}
+          className={`mt-2 flex items-center justify-between gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold border transition-colors cursor-pointer tabular-nums ${
+            priceSummary.hasDirect
+              ? "bg-emerald-50/65 text-emerald-900 border-emerald-200 hover:bg-emerald-100/70"
+              : "bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100"
+          }`}
+        >
+          <span className="inline-flex items-center gap-1 truncate">
+            <Tag className="h-3 w-3 shrink-0" />
+            <span className="truncate">{priceSummary.pillText}</span>
+          </span>
+          <span className="shrink-0 underline text-[10px]">Compare →</span>
+        </button>
+
         {/* Description */}
-        <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-stone-600">
+        <p className="mt-2.5 line-clamp-2 text-xs leading-relaxed text-stone-600">
           {item.description}
         </p>
 
         {/* 4-Dimension Sub-score Strip */}
-        <div className="mt-3.5 grid grid-cols-4 gap-1.5 rounded-xl bg-stone-50 p-2.5 border border-stone-200/70">
+        <div className="mt-3 grid grid-cols-4 gap-1.5 rounded-xl bg-stone-50 p-2.5 border border-stone-200/70">
           {subScores.map((s) => (
             <div key={s.label} className="text-center">
               <div className="text-[10px] font-medium uppercase tracking-wide text-stone-500">
@@ -219,19 +276,49 @@ export function DishCard({
           })}
         </div>
 
-        {/* Card Footer CTA */}
-        <div className="mt-auto pt-4">
+        {/* Card Footer CTAs: Review + Smart Cart Stepper */}
+        <div className="mt-auto pt-4 flex items-center gap-2">
           <button
             type="button"
             onClick={() => onInspectDish(item)}
-            className="flex w-full items-center justify-between rounded-xl border border-stone-300 bg-stone-900 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-orange-800 transition-colors cursor-pointer"
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-stone-900 px-3 py-2.5 text-xs font-semibold text-white hover:bg-orange-800 transition-colors cursor-pointer"
           >
-            <span className="inline-flex items-center gap-1.5">
-              <MessageSquarePlus className="h-3.5 w-3.5 text-amber-300" />
-              Read / Write Dish Review
-            </span>
-            <ChevronRight className="h-4 w-4 text-stone-300" />
+            <MessageSquarePlus className="h-3.5 w-3.5 text-amber-300" />
+            <span>Reviews & Prices</span>
           </button>
+
+          {cartQty > 0 ? (
+            <div className="inline-flex items-center rounded-xl border-2 border-emerald-700 bg-emerald-50 px-1 py-1 tabular-nums">
+              <button
+                type="button"
+                onClick={() => onUpdateCartQty(item.id, cartQty - 1)}
+                aria-label={`Remove one ${item.name} from Smart Cart`}
+                className="rounded-lg p-1.5 text-emerald-900 hover:bg-emerald-200/70 cursor-pointer"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <span className="w-6 text-center text-xs font-extrabold text-emerald-950">
+                {cartQty}
+              </span>
+              <button
+                type="button"
+                onClick={() => onUpdateCartQty(item.id, cartQty + 1)}
+                aria-label={`Add one more ${item.name} to Smart Cart`}
+                className="rounded-lg p-1.5 text-emerald-900 hover:bg-emerald-200/70 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onUpdateCartQty(item.id, 1)}
+              className="inline-flex items-center gap-1 rounded-xl border border-orange-300 bg-orange-50 px-3 py-2.5 text-xs font-bold text-orange-950 hover:bg-orange-100 transition-colors cursor-pointer"
+            >
+              <ShoppingBag className="h-3.5 w-3.5 text-orange-700" />
+              <span>+ Cart</span>
+            </button>
+          )}
         </div>
       </div>
     </article>

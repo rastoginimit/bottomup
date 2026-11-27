@@ -1,13 +1,23 @@
 "use client";
 
 import React from "react";
-import { MapPin, Plus, RotateCcw, UtensilsCrossed } from "lucide-react";
+import {
+  MapPin,
+  Plus,
+  RotateCcw,
+  ShoppingBag,
+  UtensilsCrossed,
+} from "lucide-react";
+import { formatAud } from "@/lib/domain-math";
 import { CityFilter } from "@/types/domain";
 
 interface NavbarProps {
   selectedCity: CityFilter;
   onSelectCity: (city: CityFilter) => void;
   onOpenQuickRate: () => void;
+  onOpenCart: () => void;
+  cartCount: number;
+  cartBestTotalAud: number;
   onResetDemo: () => void;
   isResetting: boolean;
   totalDishesCount: number;
@@ -19,6 +29,9 @@ export function Navbar({
   selectedCity,
   onSelectCity,
   onOpenQuickRate,
+  onOpenCart,
+  cartCount,
+  cartBestTotalAud,
   onResetDemo,
   isResetting,
   totalDishesCount,
@@ -81,21 +94,22 @@ export function Navbar({
 
         {/* Actions */}
         <div className="order-2 flex items-center gap-2 sm:order-3">
-          <span className="hidden lg:inline-block text-xs text-stone-500 tabular-nums mr-1">
-            {totalDishesCount} dishes indexed
+          <span className="hidden xl:inline-block text-xs text-stone-500 tabular-nums mr-1">
+            {totalDishesCount} dishes
           </span>
+
           <button
             type="button"
             onClick={onResetDemo}
             disabled={isResetting}
             title="Reset local demo database to fresh seed ratings"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 disabled:opacity-50 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 disabled:opacity-50 transition-colors cursor-pointer"
           >
             <RotateCcw
               className={`h-3.5 w-3.5 ${isResetting ? "animate-spin" : ""}`}
               aria-hidden="true"
             />
-            <span className="hidden sm:inline">
+            <span className="hidden md:inline">
               {isResetting ? "Resetting…" : "Reset Demo"}
             </span>
           </button>
@@ -103,10 +117,33 @@ export function Navbar({
           <button
             type="button"
             onClick={onOpenQuickRate}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-orange-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-orange-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-700 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-xl border border-orange-300 bg-orange-50 px-3 py-2 text-xs font-semibold text-orange-950 hover:bg-orange-100 transition-colors cursor-pointer"
           >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            <span>Rate a Dish</span>
+            <Plus className="h-3.5 w-3.5 text-orange-700" aria-hidden="true" />
+            <span className="hidden sm:inline">Rate a Dish</span>
+            <span className="sm:hidden">Rate</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenCart}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold shadow-xs transition-colors cursor-pointer tabular-nums ${
+              cartCount > 0
+                ? "bg-emerald-800 text-white hover:bg-emerald-900"
+                : "bg-stone-900 text-white hover:bg-orange-800"
+            }`}
+          >
+            <ShoppingBag
+              className="h-3.5 w-3.5 text-amber-300"
+              aria-hidden="true"
+            />
+            {cartCount > 0 ? (
+              <span>
+                Cart ({cartCount}) · Best {formatAud(cartBestTotalAud)}
+              </span>
+            ) : (
+              <span>Smart Cart (0)</span>
+            )}
           </button>
         </div>
       </div>
