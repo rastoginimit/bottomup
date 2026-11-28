@@ -17,7 +17,7 @@ export async function PATCH(request: NextRequest) {
   try {
     verifySameOrigin(request);
     enforceRateLimit(request, "b2b:alerts", 20, 60_000);
-    await requireRestaurantOwnerSession(undefined, request);
+    const owner = await requireRestaurantOwnerSession(undefined, request);
 
     const body = await readBoundedJson<{
       alertId?: string;
@@ -40,14 +40,16 @@ export async function PATCH(request: NextRequest) {
     }
 
     const existingAlert = await getDiagnosticAlertById(body.alertId);
-    if (!existingAlert) {
+    if (
+      !existingAlert ||
+      existingAlert.restaurantId !== owner.managedRestaurantId
+    ) {
       throw new ValidationError("Diagnostic alert not found.", 404);
     }
 
-    await requireRestaurantOwnerSession(existingAlert.restaurantId, request);
-
     const alert = await updateDiagnosticAlertStatus({
       alertId: body.alertId,
+      restaurantId: owner.managedRestaurantId ?? undefined,
       status: body.status,
     });
 

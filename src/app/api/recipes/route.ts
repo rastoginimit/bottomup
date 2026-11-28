@@ -25,25 +25,17 @@ export async function POST(request: NextRequest) {
       throw new ValidationError("videoUrl is required.", 400);
     }
 
-    const providedCreatorName =
-      typeof body.creatorName === "string" ? body.creatorName.trim() : "";
-    const providedCreatorHandle =
-      typeof body.creatorHandle === "string" ? body.creatorHandle.trim() : "";
+    const creatorType: "Home Cook" | "Foodie Creator" =
+      body.creatorType === "Foodie Creator" ? "Foodie Creator" : "Home Cook";
 
     const recipe = await createRecipeVideo({
       videoUrl: body.videoUrl,
       canonicalDishSlug: String(body.canonicalDishSlug ?? "daal-makhni"),
       canonicalDishName: body.canonicalDishName,
       title: String(body.title ?? ""),
-      creatorName: providedCreatorName || sessionUser.displayName,
-      creatorHandle: providedCreatorHandle || sessionUser.handle,
-      creatorRole: body.creatorRole,
-      creatorType:
-        body.creatorType === "Chef" ||
-        body.creatorType === "Home Cook" ||
-        body.creatorType === "Foodie Creator"
-          ? body.creatorType
-          : "Home Cook",
+      creatorName: sessionUser.displayName,
+      creatorHandle: sessionUser.handle,
+      creatorType,
       formatBadge: body.formatBadge,
       difficulty:
         body.difficulty === "Easy Weeknight" ||

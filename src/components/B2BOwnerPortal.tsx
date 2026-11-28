@@ -67,6 +67,27 @@ function buildDefaultPromoCode(
     : `${stem}${rounded}PCT`;
 }
 
+function buildDefaultChangelogForDish(dish: MenuItem): string {
+  switch (dish.canonicalDishSlug) {
+    case "daal-makhni":
+      return `Upgraded ${dish.name} to an 18-hour overnight slow simmer with cultured white butter and a 60-second live coal ghee dhungar finish.`;
+    case "butter-chicken":
+      return `Refined ${dish.name} with double-strained heirloom tomato makhani, higher-heat tandoor char, and toasted kasuri methi.`;
+    case "garlic-cheese-naan":
+      return `Upgraded ${dish.name} with aged Maffra cheddar, roasted garlic confit, and crispier clay-wall bake to order.`;
+    case "curry-laksa":
+      return `Upgraded ${dish.name} with 6-hour toasted prawn-shell & roasted belacan stock and fresh 25-second blanched noodles.`;
+    case "birria-tacos":
+      return `Upgraded ${dish.name} by crisping heirloom corn tortillas strictly in skimmed red chilli beef-tallow cap for crunchier shells.`;
+    case "chicken-parmigiana":
+      return `Upgraded ${dish.name} with sourdough Japanese panko crumb and a double-smoked leg ham moisture shield under thick Roma sugo.`;
+    case "paneer-tikka":
+      return `Upgraded ${dish.name} with warm-milk soaked house paneer marinated in smoked mustard oil and roasted chickpea besan.`;
+    default:
+      return `Upgraded ${dish.name} prep to small-batch made-to-order kitchen standards based on recent BottomUp diner feedback.`;
+  }
+}
+
 // ============================================================================
 // Direct Ordering Config Form (Tab 3: Direct)
 // ============================================================================
@@ -301,8 +322,11 @@ function WinBackLauncherForm({
     selectedDish ? buildDefaultPromoCode(selectedDish, "percentage", 25) : "CHEF25"
   );
   const [promoTouched, setPromoTouched] = useState(false);
-  const [changelog, setChangelog] = useState<string>(
-    "Moved black urad dal prep to 18-hour overnight slow simmer + added 60-second live coal ghee dhungar finish before service."
+  const [changelogTouched, setChangelogTouched] = useState(false);
+  const [changelog, setChangelog] = useState<string>(() =>
+    selectedDish
+      ? buildDefaultChangelogForDish(selectedDish)
+      : "Upgraded recipe prep based on verified BottomUp diner feedback."
   );
   const [campaignTitle, setCampaignTitle] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
@@ -331,14 +355,19 @@ function WinBackLauncherForm({
     setSelectedDishId(nextId);
     setLaunchedResult(null);
     const nextDish = venueDishes.find((d) => d.id === nextId);
-    if (nextDish && !promoTouched) {
-      setPromoCode(
-        buildDefaultPromoCode(
-          nextDish,
-          voucherType,
-          Number(voucherValue) || 25
-        )
-      );
+    if (nextDish) {
+      if (!promoTouched) {
+        setPromoCode(
+          buildDefaultPromoCode(
+            nextDish,
+            voucherType,
+            Number(voucherValue) || 25
+          )
+        );
+      }
+      if (!changelogTouched) {
+        setChangelog(buildDefaultChangelogForDish(nextDish));
+      }
     }
   };
 
@@ -450,7 +479,10 @@ function WinBackLauncherForm({
           rows={3}
           required
           value={changelog}
-          onChange={(e) => setChangelog(e.target.value)}
+          onChange={(e) => {
+            setChangelogTouched(true);
+            setChangelog(e.target.value);
+          }}
           className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-base sm:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-2 focus:outline-amber-400"
         />
         <input
@@ -808,17 +840,29 @@ export function B2BOwnerPortal({
               </div>
             </div>
 
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-3.5">
+            <button
+              type="button"
+              onClick={() =>
+                onSelectTab(venue.directOrderAvailable ? "winback" : "direct")
+              }
+              className="rounded-2xl border border-slate-800 bg-slate-900/80 p-3.5 text-left hover:border-slate-600 transition-colors cursor-pointer"
+            >
               <div className="text-[11px] font-semibold text-slate-400">
                 Active Win-Backs
               </div>
               <div className="mt-1 text-xl font-extrabold text-amber-300">
                 {activeCampaigns.length}
               </div>
-              <div className="mt-1 text-[11px] text-slate-400">
+              <div
+                className={`mt-1 text-[11px] font-semibold ${
+                  venue.directOrderAvailable
+                    ? "text-slate-400"
+                    : "text-emerald-400 underline"
+                }`}
+              >
                 {venue.directOrderAvailable ? "Direct ready" : "Enable Direct →"}
               </div>
-            </div>
+            </button>
           </section>
 
           {/* Diagnostic Alerts */}
@@ -1223,7 +1267,7 @@ export function B2BOwnerPortal({
       {activeTab === "direct" && (
         <div className="space-y-5">
           <DirectConfigForm
-            key={`${venue.id}-${venue.directOrderAvailable}-${venue.directDeliveryFlatFeeAud}`}
+            key={venue.id}
             venue={venue}
             onSaved={(result) => {
               onDatabaseUpdated(

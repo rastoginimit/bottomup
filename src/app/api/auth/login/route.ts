@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   applySessionCookie,
   authenticateUserCredentials,
-  createSessionToken,
 } from "@/lib/auth";
 import {
   enforceRateLimit,
+  enforceRateLimitByKey,
+  PRIVATE_NO_STORE_HEADERS,
   readBoundedJson,
   safeErrorResponse,
   verifySameOrigin,
@@ -29,16 +30,21 @@ export async function POST(request: NextRequest) {
         : "";
     const password = typeof body.password === "string" ? body.password : "";
 
-    const user = await authenticateUserCredentials(identifier, password);
-    const token = createSessionToken(user);
+    const normalizedId = identifier.trim().toLowerCase().slice(0, 160);
+    if (normalizedId) {
+      enforceRateLimitByKey(`auth-user:${normalizedId}`, 10, 5 * 60_000);
+    }
+
+    const { user, token } = await authenticateUserCredentials(
+      identifier,
+      password
+    );
 
     const response = NextResponse.json(
       { ok: true, authenticated: true, user },
       {
         status: 200,
-        headers: {
-          "Cache-Control": "no-store",
-        },
+        headers: PRIVATE_NO_STORE_HEADERS,
       }
     );
     applySessionCookie(response, token);

@@ -1,5 +1,5 @@
 -- ============================================================================
--- BottomUp Migration 002 — Role-Based Auth, Seed Users & Reviewer Attribution
+-- BottomUp Migration 002 — Role-Based Auth, Seed Users & Hardened Server RLS
 -- Non-Destructive Incremental Migration (Safe & Idempotent for Live Databases)
 -- ============================================================================
 BEGIN;
@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS public.app_users (
   role TEXT NOT NULL CHECK (role IN ('diner', 'restaurant_owner')),
   home_city TEXT NOT NULL DEFAULT 'Sydney' CHECK (home_city IN ('Sydney', 'Melbourne')),
   managed_restaurant_id TEXT REFERENCES public.restaurants(id) ON DELETE RESTRICT,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
   bio TEXT CHECK (bio IS NULL OR char_length(bio) <= 280),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT app_users_role_restaurant_check CHECK (
@@ -24,6 +25,9 @@ CREATE TABLE IF NOT EXISTS public.app_users (
   )
 );
 
+ALTER TABLE public.app_users
+  ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
+
 CREATE INDEX IF NOT EXISTS idx_app_users_role
   ON public.app_users(role);
 
@@ -31,27 +35,62 @@ CREATE INDEX IF NOT EXISTS idx_app_users_managed_restaurant
   ON public.app_users(managed_restaurant_id)
   WHERE managed_restaurant_id IS NOT NULL;
 
--- 2. Strict Server-Only Row Level Security on public.app_users (Zero Public Read/Write)
+-- 2. Strict Server-Only Privilege & Forced RLS on public.app_users
 ALTER TABLE public.app_users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_users FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.app_users FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE public.app_users TO service_role;
 
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1
-    FROM pg_policies
-    WHERE schemaname = 'public'
-      AND tablename = 'app_users'
-      AND policyname = 'Service role manage app_users'
-  ) THEN
-    CREATE POLICY "Service role manage app_users"
-      ON public.app_users FOR ALL
-      USING (auth.role() = 'service_role')
-      WITH CHECK (auth.role() = 'service_role');
-  END IF;
-END
-$$;
+DROP POLICY IF EXISTS "Service role manage app_users" ON public.app_users;
+CREATE POLICY "Service role manage app_users"
+  ON public.app_users FOR ALL
+  TO service_role
+  USING (auth.role() = 'service_role')
+  WITH CHECK (auth.role() = 'service_role');
 
--- 3. Non-Destructive Reviewer Attribution Column on public.dish_reviews
+-- 3. Lock Down Legacy v1 Public/Anon Policies (Enforce Server-Verified RBAC)
+DROP POLICY IF EXISTS "Public read diagnostic_alerts" ON public.diagnostic_alerts;
+DROP POLICY IF EXISTS "Public read win_back_campaigns" ON public.win_back_campaigns;
+DROP POLICY IF EXISTS "Bounded insert dish_reviews" ON public.dish_reviews;
+DROP POLICY IF EXISTS "Bounded insert direct_orders" ON public.direct_orders;
+DROP POLICY IF EXISTS "Bounded insert recipe_videos" ON public.recipe_videos;
+
+DROP POLICY IF EXISTS "Service role update diagnostic_alerts" ON public.diagnostic_alerts;
+DROP POLICY IF EXISTS "Service role manage diagnostic_alerts" ON public.diagnostic_alerts;
+CREATE POLICY "Service role manage diagnostic_alerts"
+  ON public.diagnostic_alerts FOR ALL
+  TO service_role
+  USING (auth.role() = 'service_role')
+  WITH CHECK (auth.role() = 'service_role');
+
+DROP POLICY IF EXISTS "Service role manage win_back_campaigns" ON public.win_back_campaigns;
+CREATE POLICY "Service role manage win_back_campaigns"
+  ON public.win_back_campaigns FOR ALL
+  TO service_role
+  USING (auth.role() = 'service_role')
+  WITH CHECK (auth.role() = 'service_role');
+
+DROP POLICY IF EXISTS "Service role insert dish_reviews" ON public.dish_reviews;
+CREATE POLICY "Service role insert dish_reviews"
+  ON public.dish_reviews FOR INSERT
+  TO service_role
+  WITH CHECK (auth.role() = 'service_role');
+
+DROP POLICY IF EXISTS "Service role read direct_orders" ON public.direct_orders;
+DROP POLICY IF EXISTS "Service role manage direct_orders" ON public.direct_orders;
+CREATE POLICY "Service role manage direct_orders"
+  ON public.direct_orders FOR ALL
+  TO service_role
+  USING (auth.role() = 'service_role')
+  WITH CHECK (auth.role() = 'service_role');
+
+DROP POLICY IF EXISTS "Service role insert recipe_videos" ON public.recipe_videos;
+CREATE POLICY "Service role insert recipe_videos"
+  ON public.recipe_videos FOR INSERT
+  TO service_role
+  WITH CHECK (auth.role() = 'service_role');
+
+-- 4. Non-Destructive Reviewer Attribution Column on public.dish_reviews
 ALTER TABLE public.dish_reviews
   ADD COLUMN IF NOT EXISTS reviewer_user_id TEXT REFERENCES public.app_users(id) ON DELETE SET NULL;
 
@@ -59,10 +98,10 @@ CREATE INDEX IF NOT EXISTS idx_dish_reviews_reviewer_user_id
   ON public.dish_reviews(reviewer_user_id)
   WHERE reviewer_user_id IS NOT NULL;
 
--- 4. Deterministic Seed Accounts (Password: BottomUp2026! — scrypt N=16384, r=8, p=1)
+-- 5. Deterministic Seed Accounts (Password: BottomUp2026! — scrypt N=16384, r=8, p=1)
 INSERT INTO public.app_users (
   id, username, email, display_name, handle, avatar_initials,
-  password_hash, role, home_city, managed_restaurant_id, bio, created_at
+  password_hash, role, home_city, managed_restaurant_id, is_active, bio, created_at
 ) VALUES
   (
     'dummy_diner_1',
@@ -75,6 +114,7 @@ INSERT INTO public.app_users (
     'diner',
     'Melbourne',
     NULL,
+    TRUE,
     'Carlton & CBD spice hunter tracking Melbourne''s best slow-cooked bowls.',
     '2026-11-01T00:00:00.000Z'
   ),
@@ -89,6 +129,7 @@ INSERT INTO public.app_users (
     'diner',
     'Sydney',
     NULL,
+    TRUE,
     'Inner-Sydney regular comparing Surry Hills, Glebe & Newtown plates.',
     '2026-11-01T00:05:00.000Z'
   ),
@@ -103,6 +144,7 @@ INSERT INTO public.app_users (
     'restaurant_owner',
     'Sydney',
     'rest-crown-spice',
+    TRUE,
     'Owner & Executive Chef at Crown St Spice Room, Surry Hills NSW.',
     '2026-11-01T00:10:00.000Z'
   ),
@@ -117,6 +159,7 @@ INSERT INTO public.app_users (
     'restaurant_owner',
     'Melbourne',
     'rest-flinders-pavilion',
+    TRUE,
     'Culinary Director at Flinders Lane Pavilion, Melbourne CBD VIC.',
     '2026-11-01T00:15:00.000Z'
   ),
@@ -131,6 +174,7 @@ INSERT INTO public.app_users (
     'restaurant_owner',
     'Sydney',
     'rest-oxford-moderne',
+    TRUE,
     'Chef-Partner at Oxford Moderne Indian, Darlinghurst NSW.',
     '2026-11-01T00:20:00.000Z'
   )

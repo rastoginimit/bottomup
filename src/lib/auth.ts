@@ -1,8 +1,12 @@
 import "server-only";
 import crypto from "crypto";
+import { promisify } from "util";
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
-import { findAppUserByIdentifier } from "@/lib/db/repository";
+import {
+  findAppUserById,
+  findAppUserByIdentifier,
+} from "@/lib/db/repository";
 import { ValidationError } from "@/lib/security";
 import {
   AppUser,
@@ -12,12 +16,20 @@ import {
 } from "@/types/domain";
 
 export const AUTH_COOKIE_NAME = "bottomup_session";
-export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
+export const SESSION_TTL_SECONDS = 86_400; // 24 hours
 
 const SCRYPT_N = 16384;
 const SCRYPT_R = 8;
 const SCRYPT_P = 1;
 const SCRYPT_KEYLEN = 64;
+const SCRYPT_MAXMEM = 32 * 1024 * 1024;
+
+const scryptPromisified = promisify(crypto.scrypt) as (
+  password: crypto.BinaryLike,
+  salt: crypto.BinaryLike,
+  keylen: number,
+  options: crypto.ScryptOptions
+) => Promise<Buffer>;
 
 // Precomputed scrypt(N=16384, r=8, p=1) hash verified on unknown usernames to prevent timing enumeration
 const DUMMY_TIMING_GUARD_HASH =
@@ -34,15 +46,32 @@ interface SignedSessionClaims {
   rol: UserRole;
   cit: AustralianCity;
   rst: string | null;
+  phv: string;
   iat: number;
   exp: number;
+}
+
+interface VerifiedSessionResult {
+  user: PublicSessionUser;
+  phv: string;
 }
 
 function isPowerOfTwo(n: number): boolean {
   return Number.isInteger(n) && n > 0 && (n & (n - 1)) === 0;
 }
 
-export function hashPassword(password: string, explicitSalt?: Buffer): string {
+export function computePasswordHashVersion(passwordHash: string): string {
+  return crypto
+    .createHash("sha256")
+    .update(passwordHash, "utf8")
+    .digest("hex")
+    .slice(0, 12);
+}
+
+export async function hashPassword(
+  password: string,
+  explicitSalt?: Buffer
+): Promise<string> {
   if (!password || password.length > 256) {
     throw new ValidationError(
       "Password must be between 1 and 256 characters.",
@@ -50,17 +79,21 @@ export function hashPassword(password: string, explicitSalt?: Buffer): string {
     );
   }
   const salt = explicitSalt ?? crypto.randomBytes(16);
-  const derivedKey = crypto.scryptSync(password, salt, SCRYPT_KEYLEN, {
+  const derivedKey = await scryptPromisified(password, salt, SCRYPT_KEYLEN, {
     N: SCRYPT_N,
     r: SCRYPT_R,
     p: SCRYPT_P,
+    maxmem: SCRYPT_MAXMEM,
   });
   return `scrypt:${SCRYPT_N}:${SCRYPT_R}:${SCRYPT_P}:${salt.toString(
     "hex"
   )}:${derivedKey.toString("hex")}`;
 }
 
-export function verifyPassword(password: string, storedHash: string): boolean {
+export async function verifyPassword(
+  password: string,
+  storedHash: string
+): Promise<boolean> {
   const boundedCandidate = password.slice(0, 256);
   const parts = storedHash.split(":");
   if (parts.length !== 6 || parts[0] !== "scrypt") {
@@ -97,11 +130,11 @@ export function verifyPassword(password: string, storedHash: string): boolean {
 
   const salt = Buffer.from(saltHex, "hex");
   const expectedKey = Buffer.from(keyHex, "hex");
-  const derivedKey = crypto.scryptSync(
+  const derivedKey = await scryptPromisified(
     boundedCandidate,
     salt,
     expectedKey.length,
-    { N, r, p }
+    { N, r, p, maxmem: SCRYPT_MAXMEM }
   );
 
   const isEqual =
@@ -113,24 +146,27 @@ export function verifyPassword(password: string, storedHash: string): boolean {
 
 /**
  * Derives the server HMAC key for signing `bottomup_session` cookies:
- * 1. Explicit `AUTH_SESSION_SECRET` (>= 32 chars)
- * 2. Domain-separated HMAC-SHA256 derived from `SUPABASE_SERVICE_ROLE_KEY` or `B2B_OWNER_ACCESS_TOKEN`
+ * 1. Explicit `AUTH_SESSION_SECRET` (>= 32 chars; throws 503 if explicitly set < 32 chars)
+ * 2. Domain-separated HMAC-SHA256 derived from `SUPABASE_SERVICE_ROLE_KEY` (>= 32 chars)
  * 3. Deterministic dev secret when `NODE_ENV !== "production"`; `503 ValidationError` in production if unconfigured
  */
 export function getAuthSessionSecret(): Buffer {
-  const explicitSecret = process.env.AUTH_SESSION_SECRET?.trim() ?? "";
-  if (explicitSecret.length >= 32) {
-    return Buffer.from(explicitSecret, "utf8");
+  const rawExplicit = process.env.AUTH_SESSION_SECRET;
+  if (rawExplicit !== undefined && rawExplicit.trim().length > 0) {
+    const trimmed = rawExplicit.trim();
+    if (trimmed.length < 32) {
+      throw new ValidationError(
+        "Authentication service misconfigured: AUTH_SESSION_SECRET must be at least 32 characters.",
+        503
+      );
+    }
+    return Buffer.from(trimmed, "utf8");
   }
 
-  const fallbackSecret =
-    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-    process.env.B2B_OWNER_ACCESS_TOKEN?.trim() ||
-    "";
-
-  if (fallbackSecret.length > 0) {
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? "";
+  if (serviceRoleKey.length >= 32) {
     return crypto
-      .createHmac("sha256", fallbackSecret)
+      .createHmac("sha256", serviceRoleKey)
       .update("bottomup-auth-session-v2")
       .digest();
   }
@@ -163,7 +199,10 @@ export function toPublicSessionUser(user: AppUser): PublicSessionUser {
   };
 }
 
-export function createSessionToken(user: PublicSessionUser): string {
+export function createSessionToken(
+  user: PublicSessionUser,
+  passwordHash: string
+): string {
   const secret = getAuthSessionSecret();
   const nowSec = Math.floor(Date.now() / 1000);
   const claims: SignedSessionClaims = {
@@ -177,6 +216,7 @@ export function createSessionToken(user: PublicSessionUser): string {
     rol: user.role,
     cit: user.homeCity,
     rst: user.managedRestaurantId,
+    phv: computePasswordHashVersion(passwordHash),
     iat: nowSec,
     exp: nowSec + SESSION_TTL_SECONDS,
   };
@@ -192,7 +232,9 @@ export function createSessionToken(user: PublicSessionUser): string {
   return `${payloadB64}.${signatureB64}`;
 }
 
-export function verifySessionToken(rawToken: string): PublicSessionUser | null {
+function verifySessionTokenDetailed(
+  rawToken: string
+): VerifiedSessionResult | null {
   if (!rawToken || rawToken.length > 2048) {
     return null;
   }
@@ -252,7 +294,9 @@ export function verifySessionToken(rawToken: string): PublicSessionUser | null {
       typeof claims.hdl !== "string" ||
       !claims.hdl ||
       typeof claims.ini !== "string" ||
-      !claims.ini
+      !claims.ini ||
+      typeof claims.phv !== "string" ||
+      !/^[0-9a-f]{12}$/.test(claims.phv)
     ) {
       return null;
     }
@@ -269,7 +313,6 @@ export function verifySessionToken(rawToken: string): PublicSessionUser | null {
         ? claims.rst
         : null;
 
-    // Enforce strict role <-> restaurant invariant on decoded token claims
     if (claims.rol === "diner" && managedRestaurantId !== null) {
       return null;
     }
@@ -278,19 +321,26 @@ export function verifySessionToken(rawToken: string): PublicSessionUser | null {
     }
 
     return {
-      id: claims.sub,
-      username: claims.usr,
-      email: claims.eml,
-      displayName: claims.nam,
-      handle: claims.hdl,
-      avatarInitials: claims.ini,
-      role: claims.rol,
-      homeCity: claims.cit,
-      managedRestaurantId,
+      user: {
+        id: claims.sub,
+        username: claims.usr,
+        email: claims.eml,
+        displayName: claims.nam,
+        handle: claims.hdl,
+        avatarInitials: claims.ini,
+        role: claims.rol,
+        homeCity: claims.cit,
+        managedRestaurantId,
+      },
+      phv: claims.phv,
     };
   } catch {
     return null;
   }
+}
+
+export function verifySessionToken(rawToken: string): PublicSessionUser | null {
+  return verifySessionTokenDetailed(rawToken)?.user ?? null;
 }
 
 export function applySessionCookie(
@@ -320,67 +370,104 @@ export function clearSessionCookie(response: NextResponse): void {
 export async function authenticateUserCredentials(
   identifier: string,
   password: string
-): Promise<PublicSessionUser> {
+): Promise<{ user: PublicSessionUser; token: string }> {
   const cleanIdentifier = identifier.trim();
   if (!cleanIdentifier || !password) {
     throw new ValidationError("Username and password are required.", 400);
   }
   if (cleanIdentifier.length > 160 || password.length > 256) {
-    verifyPassword(password, DUMMY_TIMING_GUARD_HASH);
+    await verifyPassword(password, DUMMY_TIMING_GUARD_HASH);
     throw new ValidationError("Invalid username or password.", 401);
   }
 
   const matchedUser = await findAppUserByIdentifier(cleanIdentifier);
   if (!matchedUser) {
-    // Always run full scrypt verification against dummy hash to prevent username timing enumeration
-    verifyPassword(password, DUMMY_TIMING_GUARD_HASH);
+    await verifyPassword(password, DUMMY_TIMING_GUARD_HASH);
     throw new ValidationError("Invalid username or password.", 401);
   }
 
-  const passwordValid = verifyPassword(password, matchedUser.passwordHash);
-  if (!passwordValid) {
+  const passwordValid = await verifyPassword(password, matchedUser.passwordHash);
+  if (!passwordValid || matchedUser.isActive === false) {
     throw new ValidationError("Invalid username or password.", 401);
   }
 
-  return toPublicSessionUser(matchedUser);
+  const publicUser = toPublicSessionUser(matchedUser);
+  const token = createSessionToken(publicUser, matchedUser.passwordHash);
+  return { user: publicUser, token };
+}
+
+async function readRawSessionCookie(
+  request?: NextRequest
+): Promise<string | undefined> {
+  if (request) {
+    return request.cookies.get(AUTH_COOKIE_NAME)?.value;
+  }
+  try {
+    const cookieStore = await cookies();
+    return cookieStore.get(AUTH_COOKIE_NAME)?.value;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function getOptionalSessionUser(
   request?: NextRequest
 ): Promise<PublicSessionUser | null> {
-  let rawCookie: string | undefined;
-  if (request) {
-    rawCookie = request.cookies.get(AUTH_COOKIE_NAME)?.value;
-  } else {
-    try {
-      const cookieStore = await cookies();
-      rawCookie = cookieStore.get(AUTH_COOKIE_NAME)?.value;
-    } catch {
-      return null;
-    }
-  }
-
+  const rawCookie = await readRawSessionCookie(request);
   if (!rawCookie) {
     return null;
   }
-
   return verifySessionToken(rawCookie);
+}
+
+/**
+ * Re-verifies the signed cookie against the live authoritative user record
+ * (`isActive`, `role`, `managedRestaurantId`, and `phv` password-hash tag)
+ * so revocations, password rotations, or role changes apply immediately.
+ */
+async function requireVerifiedLiveSessionUser(
+  request: NextRequest | undefined,
+  unauthenticatedMessage: string
+): Promise<PublicSessionUser> {
+  const rawCookie = await readRawSessionCookie(request);
+  if (!rawCookie) {
+    throw new ValidationError(unauthenticatedMessage, 401);
+  }
+
+  const verified = verifySessionTokenDetailed(rawCookie);
+  if (!verified) {
+    throw new ValidationError(unauthenticatedMessage, 401);
+  }
+
+  const liveUser = await findAppUserById(verified.user.id);
+  if (!liveUser || liveUser.isActive === false) {
+    throw new ValidationError(
+      "Session is no longer active. Please sign in again.",
+      401
+    );
+  }
+
+  if (computePasswordHashVersion(liveUser.passwordHash) !== verified.phv) {
+    throw new ValidationError(
+      "Session expired after password update. Please sign in again.",
+      401
+    );
+  }
+
+  return toPublicSessionUser(liveUser);
 }
 
 export async function requireDinerSession(
   request?: NextRequest
 ): Promise<PublicSessionUser> {
-  const user = await getOptionalSessionUser(request);
-  if (!user) {
-    throw new ValidationError(
-      "Authentication required. Please sign in with a Diner account to perform this action.",
-      401
-    );
-  }
+  const user = await requireVerifiedLiveSessionUser(
+    request,
+    "Authentication required. Please sign in with a Diner account to perform this action."
+  );
 
   if (user.role !== "diner") {
     throw new ValidationError(
-      "Forbidden: Restaurant Owner accounts cannot post diner reviews, place diner direct orders, or submit community recipes.",
+      "Forbidden: Restaurant Owner accounts cannot perform Diner actions.",
       403
     );
   }
@@ -392,13 +479,10 @@ export async function requireRestaurantOwnerSession(
   expectedRestaurantId?: string,
   request?: NextRequest
 ): Promise<PublicSessionUser> {
-  const user = await getOptionalSessionUser(request);
-  if (!user) {
-    throw new ValidationError(
-      "Authentication required. Please sign in with a Restaurant Owner account.",
-      401
-    );
-  }
+  const user = await requireVerifiedLiveSessionUser(
+    request,
+    "Authentication required. Please sign in with a Restaurant Owner account."
+  );
 
   if (user.role !== "restaurant_owner" || !user.managedRestaurantId) {
     throw new ValidationError(

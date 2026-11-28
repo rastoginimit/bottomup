@@ -146,7 +146,6 @@ export function AuthBottomSheet({
     setErrorMsg(null);
     setLoadingKey("logout");
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
       await onLogoutSuccess();
     } catch {
       setErrorMsg("Unable to sign out right now.");

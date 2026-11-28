@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { clearSessionCookie } from "@/lib/auth";
 import {
   enforceRateLimit,
+  PRIVATE_NO_STORE_HEADERS,
   safeErrorResponse,
   verifySameOrigin,
 } from "@/lib/security";
@@ -15,9 +16,7 @@ export async function POST(request: NextRequest) {
       { ok: true, authenticated: false, user: null },
       {
         status: 200,
-        headers: {
-          "Cache-Control": "no-store",
-        },
+        headers: PRIVATE_NO_STORE_HEADERS,
       }
     );
     clearSessionCookie(response);

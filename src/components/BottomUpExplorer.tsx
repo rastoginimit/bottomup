@@ -352,8 +352,12 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
         return;
       }
 
-      // Diner role transition: sync city to user.homeCity unless manually overridden
-      if (!cityManuallyOverridden) {
+      // Diner role transition: sync city to user.homeCity only when not actively searching or quick-rating
+      if (
+        !cityManuallyOverridden &&
+        !quickRateTarget &&
+        searchQuery.trim().length === 0
+      ) {
         writeCityToStorage(user.homeCity);
       }
 
@@ -371,7 +375,9 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
       cityManuallyOverridden,
       closeAllDinerOverlays,
       pendingDinerAuthState,
+      quickRateTarget,
       refreshServerSnapshot,
+      searchQuery,
       showToast,
       writeCityToStorage,
       writePersistedCart,
@@ -1293,6 +1299,15 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
                     <RecipeVideoCard
                       key={rv.id}
                       recipe={rv}
+                      sessionUser={sessionUser}
+                      onRequireDinerAuth={(resumeUpvote) => {
+                        setPendingDinerAuthState({
+                          message:
+                            "Sign in with a Diner account to mark this recipe as cooked & helpful.",
+                          onResume: resumeUpvote,
+                        });
+                        setIsAuthSheetOpen(true);
+                      }}
                       bestLocalMatch={
                         bestLocalPlateBySlug.get(rv.canonicalDishSlug) ?? null
                       }
@@ -1691,6 +1706,15 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
 
           <DishDetailReviewDrawer
             item={inspectedDish}
+            sessionUser={sessionUser}
+            onRequireDinerAuth={(resumeUpvote) => {
+              setPendingDinerAuthState({
+                message:
+                  "Sign in with a Diner account to mark this recipe as cooked & helpful.",
+                onResume: resumeUpvote,
+              });
+              setIsAuthSheetOpen(true);
+            }}
             initialTab={inspectedDishState?.initialTab ?? "order"}
             openNonce={inspectedDishState?.openNonce ?? 0}
             returnVenue={returnVenue}

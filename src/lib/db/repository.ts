@@ -94,9 +94,10 @@ function validateScore(score: number, label: string): number {
 export async function getDatabaseSnapshot(): Promise<BottomUpDatabase> {
   if (isSupabaseConfigured()) {
     const supabase = getPublicSupabaseClient() ?? getServiceSupabaseClient();
-    const serviceSupabase = getServiceSupabaseClient() ?? supabase;
-    if (supabase && serviceSupabase) {
+    const serviceSupabase = getServiceSupabaseClient();
+    if (supabase) {
       try {
+        const emptyPrivateRes = Promise.resolve({ data: null, error: null });
         const [
           restaurantsRes,
           itemsRes,
@@ -118,18 +119,24 @@ export async function getDatabaseSnapshot(): Promise<BottomUpDatabase> {
             .select("*")
             .order("created_at", { ascending: false }),
           supabase.from("partner_listings").select("*"),
-          supabase
-            .from("diagnostic_alerts")
-            .select("*")
-            .order("created_at", { ascending: false }),
-          supabase
-            .from("win_back_campaigns")
-            .select("*")
-            .order("launched_at", { ascending: false }),
           serviceSupabase
-            .from("direct_orders")
-            .select("*")
-            .order("created_at", { ascending: false }),
+            ? serviceSupabase
+                .from("diagnostic_alerts")
+                .select("*")
+                .order("created_at", { ascending: false })
+            : emptyPrivateRes,
+          serviceSupabase
+            ? serviceSupabase
+                .from("win_back_campaigns")
+                .select("*")
+                .order("launched_at", { ascending: false })
+            : emptyPrivateRes,
+          serviceSupabase
+            ? serviceSupabase
+                .from("direct_orders")
+                .select("*")
+                .order("created_at", { ascending: false })
+            : emptyPrivateRes,
         ]);
 
         if (
@@ -142,6 +149,7 @@ export async function getDatabaseSnapshot(): Promise<BottomUpDatabase> {
           const localFallback = await readLocalJsonDb();
           return {
             ...localFallback,
+            appUsers: [],
             partnerListings:
               !partnersRes.error &&
               partnersRes.data &&
@@ -342,7 +350,29 @@ export async function getDatabaseSnapshot(): Promise<BottomUpDatabase> {
     }
   }
 
-  return readLocalJsonDb();
+  const localDb = await readLocalJsonDb();
+  return {
+    ...localDb,
+    appUsers: [],
+  };
+}
+
+function isMissingAppUsersTableError(error: {
+  code?: string;
+  message?: string;
+  details?: string | null;
+}): boolean {
+  const code = String(error.code ?? "").toUpperCase();
+  const msg = `${error.message ?? ""} ${error.details ?? ""}`.toLowerCase();
+  return (
+    code === "42P01" ||
+    code === "PGRST205" ||
+    code === "PGRST204" ||
+    (msg.includes("app_users") &&
+      (msg.includes("does not exist") ||
+        msg.includes("could not find") ||
+        msg.includes("schema cache")))
+  );
 }
 
 function mapSupabaseAppUserRow(row: Record<string, unknown>): AppUser | null {
@@ -367,7 +397,10 @@ function mapSupabaseAppUserRow(row: Record<string, unknown>): AppUser | null {
   return {
     id: row.id,
     username: row.username,
-    email: typeof row.email === "string" ? row.email : `${row.username}@bottomup.com.au`,
+    email:
+      typeof row.email === "string"
+        ? row.email
+        : `${row.username}@bottomup.com.au`,
     displayName:
       typeof row.display_name === "string" ? row.display_name : row.username,
     handle:
@@ -377,6 +410,7 @@ function mapSupabaseAppUserRow(row: Record<string, unknown>): AppUser | null {
         ? row.avatar_initials
         : makeInitials(String(row.display_name ?? row.username)),
     passwordHash: row.password_hash,
+    isActive: row.is_active === undefined ? true : Boolean(row.is_active),
     role,
     homeCity,
     managedRestaurantId,
@@ -389,9 +423,10 @@ function mapSupabaseAppUserRow(row: Record<string, unknown>): AppUser | null {
 }
 
 /**
- * Looks up an AppUser by username, email, or @handle against Supabase `app_users`
- * (via service role), seamlessly falling back to local JSON / `SEED_APP_USERS`
- * if migration `002_auth_and_seed_users.sql` has not been applied yet.
+ * Authoritative single-query AppUser lookup against Supabase `app_users` when
+ * `serviceSupabase` is configured (treating `null` as authoritative when the table exists!),
+ * falling back to local JSON / `SEED_APP_USERS` ONLY when `serviceSupabase` is
+ * unconfigured or migration `002` has not been applied yet.
  */
 export async function findAppUserByIdentifier(
   identifier: string
@@ -404,54 +439,46 @@ export async function findAppUserByIdentifier(
   if (isSupabaseConfigured()) {
     const serviceSupabase = getServiceSupabaseClient();
     if (serviceSupabase) {
-      try {
-        if (clean.includes("@") && !clean.startsWith("@")) {
-          const { data, error } = await serviceSupabase
-            .from("app_users")
-            .select("*")
-            .eq("email", clean)
-            .maybeSingle();
-          if (!error && data) {
-            const mapped = mapSupabaseAppUserRow(data as Record<string, unknown>);
-            if (mapped) return mapped;
-          }
-        } else if (clean.startsWith("@")) {
-          const { data, error } = await serviceSupabase
-            .from("app_users")
-            .select("*")
-            .eq("handle", clean)
-            .maybeSingle();
-          if (!error && data) {
-            const mapped = mapSupabaseAppUserRow(data as Record<string, unknown>);
-            if (mapped) return mapped;
-          }
-        } else {
-          const { data: byUsername, error: userErr } = await serviceSupabase
-            .from("app_users")
-            .select("*")
-            .eq("username", clean)
-            .maybeSingle();
-          if (!userErr && byUsername) {
-            const mapped = mapSupabaseAppUserRow(
-              byUsername as Record<string, unknown>
-            );
-            if (mapped) return mapped;
-          }
+      let queryResult: {
+        data: unknown;
+        error: { code?: string; message?: string; details?: string | null } | null;
+      };
 
-          const { data: byHandle, error: handleErr } = await serviceSupabase
-            .from("app_users")
-            .select("*")
-            .eq("handle", `@${clean}`)
-            .maybeSingle();
-          if (!handleErr && byHandle) {
-            const mapped = mapSupabaseAppUserRow(
-              byHandle as Record<string, unknown>
-            );
-            if (mapped) return mapped;
-          }
+      if (clean.includes("@") && !clean.startsWith("@")) {
+        queryResult = await serviceSupabase
+          .from("app_users")
+          .select("*")
+          .eq("email", clean)
+          .maybeSingle();
+      } else if (clean.startsWith("@")) {
+        queryResult = await serviceSupabase
+          .from("app_users")
+          .select("*")
+          .eq("handle", clean)
+          .maybeSingle();
+      } else {
+        queryResult = await serviceSupabase
+          .from("app_users")
+          .select("*")
+          .or(`username.eq.${clean},handle.eq.@${clean},id.eq.${clean}`)
+          .maybeSingle();
+      }
+
+      if (!queryResult.error) {
+        // Authoritative result from `public.app_users` (never bypassed by seed fallback)
+        if (!queryResult.data) {
+          return null;
         }
-      } catch {
-        // Fall through cleanly to local / seed user store
+        return mapSupabaseAppUserRow(
+          queryResult.data as Record<string, unknown>
+        );
+      }
+
+      if (!isMissingAppUsersTableError(queryResult.error)) {
+        throw new ValidationError(
+          "Authentication store temporarily unavailable.",
+          503
+        );
       }
     }
   }
@@ -483,11 +510,57 @@ export async function findAppUserByIdentifier(
 }
 
 /**
+ * Authoritative active-user lookup by ID used to re-verify `isActive`, `role`,
+ * `managedRestaurantId`, and password-hash version (`phv`) on protected mutations.
+ */
+export async function findAppUserById(
+  userId: string
+): Promise<AppUser | null> {
+  const cleanId = userId.trim();
+  if (!cleanId || !/^[a-zA-Z0-9_-]{2,80}$/.test(cleanId)) {
+    return null;
+  }
+
+  if (isSupabaseConfigured()) {
+    const serviceSupabase = getServiceSupabaseClient();
+    if (serviceSupabase) {
+      const { data, error } = await serviceSupabase
+        .from("app_users")
+        .select("*")
+        .eq("id", cleanId)
+        .maybeSingle();
+
+      if (!error) {
+        return data
+          ? mapSupabaseAppUserRow(data as Record<string, unknown>)
+          : null;
+      }
+
+      if (!isMissingAppUsersTableError(error)) {
+        throw new ValidationError(
+          "Authentication verification temporarily unavailable.",
+          503
+        );
+      }
+    }
+  }
+
+  const localDb = await readLocalJsonDb();
+  return (
+    localDb.appUsers.find((u) => u.id === cleanId) ??
+    SEED_APP_USERS.find((u) => u.id === cleanId) ??
+    null
+  );
+}
+
+/**
  * Enforces strict multi-tenant & role-based data scoping before any database
  * snapshot is returned to the client (`GET /api/state`, SSR `page.tsx`, `POST /api/demo/reset`):
  * - Always strips `appUsers` (`passwordHash`) so credentials never leave the server.
- * - Guests & Diners receive `diagnosticAlerts: []` and `directOrders: []`.
- * - Restaurant Owners receive ONLY `diagnosticAlerts` and `directOrders` for `user.managedRestaurantId`.
+ * - Guests & Diners receive `diagnosticAlerts: []`, `directOrders: []`, and ONLY active
+ *   `winBackCampaigns` with private B2B cohort/redemption telemetry zeroed out.
+ * - Restaurant Owners receive ONLY `diagnosticAlerts`, `directOrders`, and `winBackCampaigns`
+ *   belonging to `user.managedRestaurantId`.
  */
 export function scopeDatabaseSnapshotForSession(
   snapshot: BottomUpDatabase,
@@ -510,6 +583,18 @@ export function scopeDatabaseSnapshotForSession(
           (r) => r.restaurantId === sessionUser.managedRestaurantId
         )
       : [],
+    winBackCampaigns: isOwnerWithVenue
+      ? snapshot.winBackCampaigns.filter(
+          (c) => c.restaurantId === sessionUser.managedRestaurantId
+        )
+      : snapshot.winBackCampaigns
+          .filter((c) => c.status === "active")
+          .map((c) => ({
+            ...c,
+            redemptionsCount: 0,
+            targetedReviewerCount: 0,
+            diagnosticAlertId: undefined,
+          })),
     sessionUser,
   };
 }
@@ -522,10 +607,10 @@ export async function getDiagnosticAlertById(
   }
 
   if (isSupabaseConfigured()) {
-    const client = getServiceSupabaseClient() ?? getPublicSupabaseClient();
-    if (client) {
+    const serviceClient = getServiceSupabaseClient();
+    if (serviceClient) {
       try {
-        const { data, error } = await client
+        const { data, error } = await serviceClient
           .from("diagnostic_alerts")
           .select("*")
           .eq("id", alertId)
@@ -688,12 +773,10 @@ export async function createDishReview(
     dishReviews: [newReview, ...db.dishReviews],
   });
 
-  // Mirror write to Supabase when configured (includes `reviewer_user_id` with graceful pre-migration fallback)
+  // Mirror write to Supabase strictly via server service role
   if (isSupabaseConfigured()) {
-    const publicOrService =
-      getPublicSupabaseClient() ?? getServiceSupabaseClient();
     const serviceClient = getServiceSupabaseClient();
-    if (publicOrService) {
+    if (serviceClient) {
       try {
         const baseReviewRow = {
           id: newReview.id,
@@ -715,9 +798,8 @@ export async function createDishReview(
           created_at: newReview.createdAt,
         };
 
-        const writeClient = serviceClient ?? publicOrService;
         if (newReview.reviewerUserId) {
-          const { error: insertWithUserErr } = await writeClient
+          const { error: insertWithUserErr } = await serviceClient
             .from("dish_reviews")
             .insert({
               ...baseReviewRow,
@@ -725,21 +807,20 @@ export async function createDishReview(
             });
           if (insertWithUserErr) {
             // Retry cleanly without `reviewer_user_id` if migration `002` has not been run yet
-            await publicOrService.from("dish_reviews").insert(baseReviewRow);
+            await serviceClient.from("dish_reviews").insert(baseReviewRow);
           }
         } else {
-          await publicOrService.from("dish_reviews").insert(baseReviewRow);
+          await serviceClient.from("dish_reviews").insert(baseReviewRow);
         }
 
-        if (serviceClient) {
-          await serviceClient
-            .from("menu_items")
-            .update({
-              top_sentiment_tags: updatedMenuItem.topSentimentTags,
-              constructive_tags: updatedMenuItem.constructiveTags,
-            })
-            .eq("id", updatedMenuItem.id);
-        }
+        await serviceClient
+          .from("menu_items")
+          .update({
+            top_sentiment_tags: updatedMenuItem.topSentimentTags,
+            constructive_tags: updatedMenuItem.constructiveTags,
+          })
+          .eq("id", updatedMenuItem.id)
+          .eq("restaurant_id", targetItem.restaurantId);
       } catch {
         // Local persistence already succeeded
       }
@@ -921,10 +1002,10 @@ export async function createDirectOrder(
   });
 
   if (isSupabaseConfigured()) {
-    const supabase = getPublicSupabaseClient() ?? getServiceSupabaseClient();
-    if (supabase) {
+    const serviceSupabase = getServiceSupabaseClient();
+    if (serviceSupabase) {
       try {
-        await supabase.from("direct_orders").insert({
+        await serviceSupabase.from("direct_orders").insert({
           id: orderRecord.id,
           restaurant_id: orderRecord.restaurantId,
           customer_name: orderRecord.customerName,
@@ -1080,6 +1161,10 @@ export async function createRecipeVideo(
 
   const durationSeconds = formatBadge === "Full Masterclass" ? 540 : 58;
 
+  // Disallow "Chef" impersonation on community diner submissions
+  const safeCreatorType: "Home Cook" | "Foodie Creator" =
+    input.creatorType === "Foodie Creator" ? "Foodie Creator" : "Home Cook";
+
   const newRecipe: RecipeVideo = {
     id: `vid-${Date.now().toString(36)}-${Math.random()
       .toString(36)
@@ -1088,10 +1173,8 @@ export async function createRecipeVideo(
     canonicalDishName,
     creatorName,
     creatorHandle,
-    creatorRole:
-      input.creatorRole?.trim().slice(0, 120) ||
-      `${input.creatorType} · Community Contributor`,
-    creatorType: input.creatorType,
+    creatorRole: `${safeCreatorType} · Verified Diner`,
+    creatorType: safeCreatorType,
     title,
     videoUrl: parsedUrl.normalizedUrl,
     youtubeVideoId: parsedUrl.youtubeVideoId,
@@ -1131,10 +1214,10 @@ export async function createRecipeVideo(
   });
 
   if (isSupabaseConfigured()) {
-    const supabase = getPublicSupabaseClient() ?? getServiceSupabaseClient();
-    if (supabase) {
+    const serviceSupabase = getServiceSupabaseClient();
+    if (serviceSupabase) {
       try {
-        await supabase.from("recipe_videos").insert({
+        await serviceSupabase.from("recipe_videos").insert({
           id: newRecipe.id,
           canonical_dish_slug: newRecipe.canonicalDishSlug,
           canonical_dish_name: newRecipe.canonicalDishName,
@@ -1238,8 +1321,12 @@ export async function updateDiagnosticAlertStatus(
     throw new ValidationError("Diagnostic alert not found.", 404);
   }
 
-  const nowIso = new Date().toISOString();
   const prev = db.diagnosticAlerts[idx];
+  if (input.restaurantId && prev.restaurantId !== input.restaurantId) {
+    throw new ValidationError("Diagnostic alert not found.", 404);
+  }
+
+  const nowIso = new Date().toISOString();
 
   const updated: DiagnosticAlert = {
     ...prev,
@@ -1274,7 +1361,8 @@ export async function updateDiagnosticAlertStatus(
             acknowledged_at: updated.acknowledgedAt ?? null,
             resolved_at: updated.resolvedAt ?? null,
           })
-          .eq("id", updated.id);
+          .eq("id", updated.id)
+          .eq("restaurant_id", updated.restaurantId);
       } catch {
         // Local persistence already succeeded
       }
@@ -1633,7 +1721,27 @@ export async function launchWinBackCampaign(
             recipe_updated_at: updatedMenuItem.recipeUpdatedAt,
             recipe_update_changelog: updatedMenuItem.recipeUpdateChangelog,
           })
-          .eq("id", updatedMenuItem.id);
+          .eq("id", updatedMenuItem.id)
+          .eq("restaurant_id", venue.id);
+
+        await serviceSupabase
+          .from("diagnostic_alerts")
+          .update({
+            status: "resolved",
+            resolved: true,
+            acknowledged_at: nowIso,
+            resolved_at: nowIso,
+          })
+          .eq("restaurant_id", venue.id)
+          .eq("menu_item_id", targetItem.id)
+          .neq("severity", "opportunity");
+
+        await serviceSupabase
+          .from("win_back_campaigns")
+          .update({ status: "completed" })
+          .eq("restaurant_id", venue.id)
+          .eq("menu_item_id", targetItem.id)
+          .eq("status", "active");
 
         await serviceSupabase.from("win_back_campaigns").insert({
           id: newCampaign.id,
@@ -1668,5 +1776,9 @@ export async function launchWinBackCampaign(
 }
 
 export async function resetDemoState(): Promise<BottomUpDatabase> {
-  return resetLocalJsonDb();
+  const fresh = await resetLocalJsonDb();
+  return {
+    ...fresh,
+    appUsers: [],
+  };
 }

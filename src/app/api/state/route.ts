@@ -4,7 +4,7 @@ import {
   getDatabaseSnapshot,
   scopeDatabaseSnapshotForSession,
 } from "@/lib/db/repository";
-import { safeErrorResponse } from "@/lib/security";
+import { PRIVATE_NO_STORE_HEADERS, safeErrorResponse } from "@/lib/security";
 
 export async function GET(request: NextRequest) {
   try {
@@ -18,9 +18,7 @@ export async function GET(request: NextRequest) {
       sessionUser
     );
     return NextResponse.json(scopedSnapshot, {
-      headers: {
-        "Cache-Control": "no-store",
-      },
+      headers: PRIVATE_NO_STORE_HEADERS,
     });
   } catch (err) {
     return safeErrorResponse(err, "Unable to load application state.");

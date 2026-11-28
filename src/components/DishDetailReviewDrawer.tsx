@@ -39,6 +39,7 @@ import {
   FulfillmentMode,
   MenuItem,
   PartnerListing,
+  PublicSessionUser,
   RecipeVideo,
   Restaurant,
   WinBackCampaign,
@@ -51,6 +52,8 @@ export type DishDrawerTab = "order" | "cook" | "reviews";
 
 interface DishDetailReviewDrawerProps {
   item: MenuItem | null;
+  sessionUser?: PublicSessionUser | null;
+  onRequireDinerAuth?: (onAuthenticatedDiner: () => void) => void;
   initialTab?: DishDrawerTab;
   openNonce?: number;
   returnVenue: Restaurant | null;
@@ -81,6 +84,8 @@ interface DishDetailReviewDrawerProps {
 
 export function DishDetailReviewDrawer({
   item,
+  sessionUser,
+  onRequireDinerAuth,
   initialTab = "order",
   openNonce = 0,
   returnVenue,
@@ -944,6 +949,8 @@ export function DishDetailReviewDrawer({
                     <RecipeVideoCard
                       key={rv.id}
                       recipe={rv}
+                      sessionUser={sessionUser}
+                      onRequireDinerAuth={onRequireDinerAuth}
                       referenceTakeawayPriceAud={item.basePriceAud}
                       bestLocalMatch={best5kmPeer}
                       onUpvote={onRecipeUpvoted}

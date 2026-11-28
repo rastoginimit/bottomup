@@ -1,7 +1,11 @@
 import "server-only";
-import crypto from "crypto";
 import net from "net";
 import { NextRequest, NextResponse } from "next/server";
+
+export const PRIVATE_NO_STORE_HEADERS: Record<string, string> = {
+  "Cache-Control": "private, no-store, max-age=0",
+  Vary: "Cookie",
+};
 
 export class ValidationError extends Error {
   public readonly status: number;
@@ -31,32 +35,88 @@ export function safeErrorResponse(
   if (err instanceof ValidationError) {
     return NextResponse.json(
       { ok: false, error: err.message },
-      { status: err.status, headers: err.headers }
+      {
+        status: err.status,
+        headers: {
+          ...PRIVATE_NO_STORE_HEADERS,
+          ...(err.headers ?? {}),
+        },
+      }
     );
   }
 
   return NextResponse.json(
     { ok: false, error: fallbackMessage },
-    { status: defaultStatus }
+    {
+      status: defaultStatus,
+      headers: PRIVATE_NO_STORE_HEADERS,
+    }
   );
 }
 
 // ============================================================================
-// Bounded Sliding-Window Per-IP Rate Limiter
+// Bounded Sliding-Window Rate Limiter (Trusted Proxy IP & Arbitrary Keys)
 // ============================================================================
 
 const MAX_RATE_LIMIT_KEYS = 4096;
 const rateLimitBuckets = new Map<string, number[]>();
 
 function getClientIp(request: NextRequest): string {
+  const vercelForwarded = request.headers.get("x-vercel-forwarded-for");
+  if (vercelForwarded) {
+    const firstHop = vercelForwarded.split(",")[0]?.trim();
+    if (firstHop) return firstHop.slice(0, 64);
+  }
+
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  if (realIp) return realIp.slice(0, 64);
+
   const forwarded = request.headers.get("x-forwarded-for");
   if (forwarded) {
     const firstHop = forwarded.split(",")[0]?.trim();
     if (firstHop) return firstHop.slice(0, 64);
   }
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  if (realIp) return realIp.slice(0, 64);
+
   return "127.0.0.1";
+}
+
+export function enforceRateLimitByKey(
+  key: string,
+  maxRequests: number,
+  windowMs: number
+): void {
+  const now = Date.now();
+  const boundedKey = key.slice(0, 220);
+
+  // Evict oldest key when bounded map reaches capacity
+  if (
+    !rateLimitBuckets.has(boundedKey) &&
+    rateLimitBuckets.size >= MAX_RATE_LIMIT_KEYS
+  ) {
+    const oldestKey = rateLimitBuckets.keys().next().value;
+    if (oldestKey !== undefined) {
+      rateLimitBuckets.delete(oldestKey);
+    }
+  }
+
+  const existing = rateLimitBuckets.get(boundedKey) ?? [];
+  const activeTimestamps = existing.filter((ts) => now - ts < windowMs);
+
+  if (activeTimestamps.length >= maxRequests) {
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((activeTimestamps[0] + windowMs - now) / 1000)
+    );
+    rateLimitBuckets.set(boundedKey, activeTimestamps);
+    throw new ValidationError(
+      "Too many requests. Please wait a moment and try again.",
+      429,
+      { "Retry-After": String(retryAfterSeconds) }
+    );
+  }
+
+  activeTimestamps.push(now);
+  rateLimitBuckets.set(boundedKey, activeTimestamps);
 }
 
 export function enforceRateLimit(
@@ -65,40 +125,12 @@ export function enforceRateLimit(
   maxRequests: number,
   windowMs: number
 ): void {
-  const now = Date.now();
   const ip = getClientIp(request);
-  const key = `${bucketName}:${ip}`;
-
-  // Evict oldest key when bounded map reaches capacity
-  if (!rateLimitBuckets.has(key) && rateLimitBuckets.size >= MAX_RATE_LIMIT_KEYS) {
-    const oldestKey = rateLimitBuckets.keys().next().value;
-    if (oldestKey !== undefined) {
-      rateLimitBuckets.delete(oldestKey);
-    }
-  }
-
-  const existing = rateLimitBuckets.get(key) ?? [];
-  const activeTimestamps = existing.filter((ts) => now - ts < windowMs);
-
-  if (activeTimestamps.length >= maxRequests) {
-    const retryAfterSeconds = Math.max(
-      1,
-      Math.ceil((activeTimestamps[0] + windowMs - now) / 1000)
-    );
-    rateLimitBuckets.set(key, activeTimestamps);
-    throw new ValidationError(
-      "Too many requests from this IP. Please wait a moment and try again.",
-      429,
-      { "Retry-After": String(retryAfterSeconds) }
-    );
-  }
-
-  activeTimestamps.push(now);
-  rateLimitBuckets.set(key, activeTimestamps);
+  enforceRateLimitByKey(`${bucketName}:${ip}`, maxRequests, windowMs);
 }
 
 // ============================================================================
-// Same-Origin CSRF & B2B / Demo Authorization Guards
+// Same-Origin CSRF & Demo Reset Authorization Guards
 // ============================================================================
 
 export function verifySameOrigin(request: NextRequest): void {
@@ -130,44 +162,6 @@ export function verifySameOrigin(request: NextRequest): void {
 
   if (!expectedHost || originUrl.host.toLowerCase() !== expectedHost) {
     throw new ValidationError("Cross-origin mutation request rejected.", 403);
-  }
-}
-
-function timingSafeTokenMatch(provided: string, expected: string): boolean {
-  const hashProvided = crypto.createHash("sha256").update(provided).digest();
-  const hashExpected = crypto.createHash("sha256").update(expected).digest();
-  return crypto.timingSafeEqual(hashProvided, hashExpected);
-}
-
-export function authorizeB2BMutation(request: NextRequest): void {
-  verifySameOrigin(request);
-
-  const configuredToken = process.env.B2B_OWNER_ACCESS_TOKEN?.trim() ?? "";
-
-  if (configuredToken.length > 0) {
-    const authHeader = request.headers.get("authorization") ?? "";
-    const bearerToken = authHeader.toLowerCase().startsWith("bearer ")
-      ? authHeader.slice(7).trim()
-      : "";
-    const headerToken = request.headers.get("x-b2b-owner-token")?.trim() ?? "";
-    const candidate = bearerToken || headerToken;
-
-    if (!candidate || !timingSafeTokenMatch(candidate, configuredToken)) {
-      throw new ValidationError(
-        "Unauthorized: valid B2B Owner Access Token required.",
-        401
-      );
-    }
-    return;
-  }
-
-  // When B2B_OWNER_ACCESS_TOKEN is unset:
-  // Allow out-of-the-box in local dev / demo unless explicitly locked down
-  if (process.env.ALLOW_PUBLIC_B2B_DEMO === "false") {
-    throw new ValidationError(
-      "B2B mutations are disabled until B2B_OWNER_ACCESS_TOKEN is configured.",
-      401
-    );
   }
 }
 

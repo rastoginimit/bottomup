@@ -135,9 +135,12 @@ export function QuickRateSheet({
 
   const submitReviewRequest = async () => {
     const trimmedComment = comment.trim();
-    if (trimmedComment.length < 6) {
-      throw new Error("Please add a short tasting note (6+ characters).");
-    }
+    const finalComment =
+      trimmedComment.length >= 6
+        ? trimmedComment
+        : selectedTags.length > 0
+        ? `Rated ${rating}★ — ${selectedTags.join(", ")}`
+        : `Rated ${rating}★ via BottomUp Quick Rate`;
 
     const res = await fetch("/api/reviews", {
       method: "POST",
@@ -150,7 +153,7 @@ export function QuickRateSheet({
         valueScore,
         spiceAccuracyScore,
         selectedTags,
-        comment: trimmedComment,
+        comment: finalComment,
         orderedVia,
       }),
     });
@@ -184,11 +187,6 @@ export function QuickRateSheet({
     actionKey: string
   ) => {
     setErrorMsg(null);
-    if (comment.trim().length < 6) {
-      setErrorMsg("Please add a short tasting note (6+ characters) above first.");
-      return;
-    }
-
     setSubmittingKey(actionKey);
     try {
       const loginRes = await fetch("/api/auth/login", {
@@ -405,17 +403,17 @@ export function QuickRateSheet({
             htmlFor="quick-rate-comment"
             className="block text-xs font-bold text-stone-700 mb-1"
           >
-            Tasting Note
+            Tasting Note{" "}
+            <span className="font-normal text-stone-400">(optional)</span>
           </label>
           <textarea
             id="quick-rate-comment"
             rows={2}
-            required
             value={comment}
             onChange={(e) => setComment(e.target.value)}
-            placeholder={`How was the ${item.name}? Worth ${formatAud(
+            placeholder={`Optional note on ${item.name} (${formatAud(
               item.basePriceAud
-            )}?`}
+            )})…`}
             className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base sm:text-sm text-stone-900 placeholder:text-stone-400 focus:outline-2 focus:outline-orange-700"
           />
         </div>

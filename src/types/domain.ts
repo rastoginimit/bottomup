@@ -19,6 +19,7 @@ export interface PublicSessionUser {
 
 export interface AppUser extends PublicSessionUser {
   passwordHash: string;
+  isActive?: boolean;
   createdAt: string;
 }
 
@@ -407,6 +408,7 @@ export interface WinBackCampaign {
 
 export interface UpdateDiagnosticAlertInput {
   alertId: string;
+  restaurantId?: string;
   status: DiagnosticAlertStatus;
 }
 
