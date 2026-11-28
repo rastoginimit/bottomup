@@ -3,11 +3,16 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Film, Sparkles, X } from "lucide-react";
 import { parseRecipeVideoUrl } from "@/lib/recipe-utils";
-import { RecipeFormatBadge, RecipeVideo } from "@/types/domain";
+import {
+  PublicSessionUser,
+  RecipeFormatBadge,
+  RecipeVideo,
+} from "@/types/domain";
 
 interface SubmitRecipeModalProps {
   isOpen: boolean;
   defaultDishSlug?: string;
+  sessionUser?: PublicSessionUser | null;
   onClose: () => void;
   onRecipeCreated: (recipe: RecipeVideo) => void;
 }
@@ -36,6 +41,7 @@ const DISH_CATEGORY_OPTIONS = [
 export function SubmitRecipeModal({
   isOpen,
   defaultDishSlug = "daal-makhni",
+  sessionUser,
   onClose,
   onRecipeCreated,
 }: SubmitRecipeModalProps) {
@@ -57,8 +63,12 @@ export function SubmitRecipeModal({
     setSlugState({ defaultProp: defaultDishSlug, selected: nextSlug });
   };
   const [title, setTitle] = useState("");
-  const [creatorName, setCreatorName] = useState("");
-  const [creatorHandle, setCreatorHandle] = useState("");
+  const [creatorName, setCreatorName] = useState(
+    sessionUser?.displayName ?? ""
+  );
+  const [creatorHandle, setCreatorHandle] = useState(
+    sessionUser?.handle ?? ""
+  );
   const [creatorType, setCreatorType] = useState<
     "Chef" | "Home Cook" | "Foodie Creator"
   >("Home Cook");

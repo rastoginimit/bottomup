@@ -16,11 +16,17 @@ import {
 } from "lucide-react";
 import { formatAud, roundToCents } from "@/lib/domain-math";
 import { toSafeExternalHttpsUrl } from "@/lib/url-safety";
-import { DirectOrderRecord, VenuePlatformLeg } from "@/types/domain";
+import {
+  DirectOrderRecord,
+  PublicSessionUser,
+  VenuePlatformLeg,
+} from "@/types/domain";
 
 interface OrderHandoffModalProps {
   legs: VenuePlatformLeg[] | null;
   strategyTitle: string;
+  sessionUser: PublicSessionUser | null;
+  onRequireDinerAuth: (onAuthenticatedDiner: () => void) => void;
   onClose: () => void;
   onDirectOrderPlaced: (order: DirectOrderRecord) => void;
   onClearOrderedItemsAndClose: (menuItemIds: string[]) => void;
@@ -29,11 +35,15 @@ interface OrderHandoffModalProps {
 export function OrderHandoffModal({
   legs,
   strategyTitle,
+  sessionUser,
+  onRequireDinerAuth,
   onClose,
   onDirectOrderPlaced,
   onClearOrderedItemsAndClose,
 }: OrderHandoffModalProps) {
-  const [customerName, setCustomerName] = useState("Priya S.");
+  const [customerName, setCustomerName] = useState(
+    sessionUser?.displayName ?? ""
+  );
   const [checkedLineKeys, setCheckedLineKeys] = useState<
     Record<string, boolean>
   >({});
@@ -131,7 +141,7 @@ export function OrderHandoffModal({
     }
   };
 
-  const handlePlaceDirectOrder = async (leg: VenuePlatformLeg) => {
+  const submitDirectOrder = async (leg: VenuePlatformLeg) => {
     const legKey = `${leg.restaurant.id}-${leg.platform}`;
     setSubmittingLegId(legKey);
     setLegErrors((prev) => {
@@ -146,7 +156,7 @@ export function OrderHandoffModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           restaurantId: leg.restaurant.id,
-          customerName: customerName.trim() || "Local Diner",
+          customerName: customerName.trim() || undefined,
           fulfillmentMode: leg.fulfillmentMode,
           items: leg.lines.map((l) => ({
             menuItemId: l.menuItem.id,
@@ -171,6 +181,16 @@ export function OrderHandoffModal({
     } finally {
       setSubmittingLegId(null);
     }
+  };
+
+  const handlePlaceDirectOrder = (leg: VenuePlatformLeg) => {
+    if (!sessionUser || sessionUser.role !== "diner") {
+      onRequireDinerAuth(() => {
+        void submitDirectOrder(leg);
+      });
+      return;
+    }
+    void submitDirectOrder(leg);
   };
 
   return (
@@ -445,9 +465,12 @@ export function OrderHandoffModal({
                           type="text"
                           value={customerName}
                           onChange={(e) => setCustomerName(e.target.value)}
-                          placeholder="Your Name for Kitchen Ticket"
+                          placeholder={
+                            sessionUser?.displayName ||
+                            "Your Name for Kitchen Ticket"
+                          }
                           aria-label="Customer name for direct order"
-                          className="rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-xs font-medium text-stone-900 sm:w-56 focus:outline-2 focus:outline-emerald-700"
+                          className="min-h-11 rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base sm:text-xs font-medium text-stone-900 sm:w-56 focus:outline-2 focus:outline-emerald-700"
                         />
                         <button
                           type="button"

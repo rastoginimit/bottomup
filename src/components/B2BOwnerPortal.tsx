@@ -1,19 +1,15 @@
 "use client";
 
-import React, { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import React, { useMemo, useState } from "react";
 import {
   AlertTriangle,
-  ArrowUpRight,
-  Building2,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Compass,
-  DollarSign,
-  ExternalLink,
   HeartHandshake,
-  Lock,
   Megaphone,
   Rocket,
-  ShieldAlert,
   ShieldCheck,
   Sliders,
   Sparkles,
@@ -21,8 +17,9 @@ import {
   Store,
   Tag,
   TrendingUp,
-  Users,
 } from "lucide-react";
+import { OwnerNavTab } from "@/components/Navbar";
+import { ParadoxBadge } from "@/components/ParadoxBadge";
 import {
   computeParadoxMetrics,
   formatAud,
@@ -32,88 +29,55 @@ import {
 } from "@/lib/domain-math";
 import {
   BottomUpDatabase,
-  CityFilter,
   DiagnosticAlert,
   DiagnosticAlertStatus,
   LaunchWinBackResult,
   MenuItem,
+  PublicSessionUser,
   Restaurant,
   UpdateDirectConfigResult,
   VoucherType,
-  WinBackCampaign,
 } from "@/types/domain";
-import { ParadoxBadge } from "@/components/ParadoxBadge";
+
+const BOTTOMUP_PRO_MONTHLY_AUD = 199;
 
 export interface B2BOwnerPortalProps {
   db: BottomUpDatabase;
-  selectedCity: CityFilter;
+  sessionUser: PublicSessionUser;
+  activeTab: OwnerNavTab;
+  onSelectTab: (tab: OwnerNavTab) => void;
   onDatabaseUpdated: (
     updater: (prev: BottomUpDatabase) => BottomUpDatabase,
     toastMessage?: string
   ) => void;
-  onPreviewInDinerView: (restaurant: Restaurant, dish?: MenuItem) => void;
 }
 
-const BOTTOMUP_PRO_MONTHLY_AUD = 199;
-const B2B_TOKEN_SESSION_KEY = "bottomup_b2b_owner_token_v1";
-const B2B_TOKEN_EVENT = "bottomup-b2b-token-change";
-
-function subscribeB2BToken(callback: () => void): () => void {
-  if (typeof window === "undefined") return () => {};
-  const handler = () => callback();
-  window.addEventListener("storage", handler);
-  window.addEventListener(B2B_TOKEN_EVENT, handler);
-  return () => {
-    window.removeEventListener("storage", handler);
-    window.removeEventListener(B2B_TOKEN_EVENT, handler);
-  };
+function buildDefaultPromoCode(
+  dish: MenuItem,
+  vType: VoucherType,
+  vVal: number
+): string {
+  const stem = dish.canonicalDishSlug
+    .replace(/[^a-z0-9]/gi, "")
+    .toUpperCase()
+    .slice(0, 6);
+  const rounded = Math.max(1, Math.round(vVal));
+  return vType === "fixed_aud"
+    ? `${stem}${rounded}OFF`
+    : `${stem}${rounded}PCT`;
 }
 
-function getB2BTokenClientSnapshot(): string {
-  try {
-    return window.sessionStorage.getItem(B2B_TOKEN_SESSION_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-function getB2BTokenServerSnapshot(): string {
-  return "";
-}
-
-function buildB2BJsonHeaders(ownerToken: string): Record<string, string> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  if (ownerToken.trim().length > 0) {
-    headers["x-b2b-owner-token"] = ownerToken.trim();
-  }
-  return headers;
-}
-
-function formatSignedAud(amount: number, showPlus = false): string {
-  if (amount < 0) {
-    return `-${formatAud(Math.abs(amount))}`;
-  }
-  if (showPlus && amount > 0) {
-    return `+${formatAud(amount)}`;
-  }
-  return formatAud(amount);
-}
-
-interface DirectConfigFormProps {
-  venue: Restaurant;
-  ownerToken: string;
-  onSaved: (result: UpdateDirectConfigResult) => void;
-  onPreviewVenueInDinerView: () => void;
-}
+// ============================================================================
+// Direct Ordering Config Form (Tab 3: Direct)
+// ============================================================================
 
 function DirectConfigForm({
   venue,
-  ownerToken,
   onSaved,
-  onPreviewVenueInDinerView,
-}: DirectConfigFormProps) {
+}: {
+  venue: Restaurant;
+  onSaved: (result: UpdateDirectConfigResult) => void;
+}) {
   const [directOrderAvailable, setDirectOrderAvailable] = useState<boolean>(
     venue.directOrderAvailable
   );
@@ -144,7 +108,7 @@ function DirectConfigForm({
     try {
       const res = await fetch("/api/b2b/direct-config", {
         method: "PATCH",
-        headers: buildB2BJsonHeaders(ownerToken),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           restaurantId: venue.id,
           directOrderAvailable,
@@ -160,19 +124,15 @@ function DirectConfigForm({
       }
 
       const result = payload.result as UpdateDirectConfigResult;
-      onSaved(result);
       setSavedBanner(
         result.updatedRestaurant.directOrderAvailable
-          ? `0%-Commission Direct Ordering is LIVE for ${result.updatedRestaurant.name} ($${result.updatedRestaurant.directDeliveryFlatFeeAud.toFixed(
-              2
-            )} flat courier · $${result.updatedRestaurant.minimumDirectOrderAud.toFixed(
-              0
-            )} min basket).`
-          : `Direct Ordering paused for ${result.updatedRestaurant.name} — Diner View & Smart Cart updated immediately.`
+          ? "Direct Ordering LIVE! Diners now see 0% commission Direct checkout for your venue."
+          : "Direct Ordering paused for this venue."
       );
+      onSaved(result);
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Failed to save configuration."
+        err instanceof Error ? err.message : "Unable to save direct config."
       );
     } finally {
       setSaving(false);
@@ -182,20 +142,16 @@ function DirectConfigForm({
   return (
     <form
       onSubmit={handleSubmit}
-      className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 space-y-4"
+      className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 sm:p-5 space-y-4"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex items-center justify-between gap-3">
         <div>
           <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-400">
-            Live B2B → B2C Channel Sync
+            0% Commission Storefront
           </span>
-          <h4 className="text-base font-bold text-white">
-            0%-Commission Direct Ordering Configurator
-          </h4>
-          <p className="text-xs text-slate-400 mt-0.5">
-            Changes sync immediately to Dish Cards, Price Comparisons, and Smart
-            Cart Optimization.
-          </p>
+          <h3 className="text-base font-bold text-white">
+            BottomUp Direct Channel
+          </h3>
         </div>
 
         <button
@@ -203,96 +159,86 @@ function DirectConfigForm({
           role="switch"
           aria-checked={directOrderAvailable}
           onClick={() => setDirectOrderAvailable((v) => !v)}
-          className={`inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-extrabold border transition-all cursor-pointer ${
+          className={`inline-flex min-h-10 items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-extrabold transition-colors cursor-pointer ${
             directOrderAvailable
-              ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/50"
-              : "bg-slate-800 text-slate-300 border-slate-700 hover:border-slate-500"
+              ? "bg-emerald-500 text-slate-950"
+              : "bg-slate-800 text-slate-300 border border-slate-700"
           }`}
         >
-          <span
-            className={`h-2.5 w-2.5 rounded-full ${
-              directOrderAvailable ? "bg-emerald-400" : "bg-slate-500"
-            }`}
-          />
-          <span>
-            {directOrderAvailable
-              ? "Direct Channel: LIVE (0% Fee)"
-              : "Direct Channel: OFF (Enable Live)"}
-          </span>
+          <span>{directOrderAvailable ? "LIVE · Enabled" : "OFF · Disabled"}</span>
         </button>
       </div>
 
-      <div className="grid gap-3.5 sm:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <label
-            htmlFor="b2b-direct-flat-fee"
+            htmlFor="direct-flat-fee"
             className="block text-xs font-semibold text-slate-300 mb-1"
           >
-            Flat Kitchen Courier Fee ($AUD)
+            Flat Delivery Fee ($AUD)
           </label>
           <input
-            id="b2b-direct-flat-fee"
+            id="direct-flat-fee"
             type="number"
-            step="0.10"
-            min="0"
-            max="19.90"
+            min={0}
+            max={19.9}
+            step={0.1}
             value={directDeliveryFlatFeeAud}
             onChange={(e) => setDirectDeliveryFlatFeeAud(e.target.value)}
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-white tabular-nums focus:outline-2 focus:outline-emerald-500"
+            className="w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-base sm:text-sm font-bold text-white tabular-nums focus:outline-2 focus:outline-emerald-400"
           />
         </div>
 
         <div>
           <label
-            htmlFor="b2b-direct-min-order"
+            htmlFor="direct-min-basket"
             className="block text-xs font-semibold text-slate-300 mb-1"
           >
             Minimum Direct Basket ($AUD)
           </label>
           <input
-            id="b2b-direct-min-order"
+            id="direct-min-basket"
             type="number"
-            step="1"
-            min="0"
-            max="120"
+            min={0}
+            max={120}
+            step={1}
             value={minimumDirectOrderAud}
             onChange={(e) => setMinimumDirectOrderAud(e.target.value)}
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-white tabular-nums focus:outline-2 focus:outline-emerald-500"
+            className="w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-base sm:text-sm font-bold text-white tabular-nums focus:outline-2 focus:outline-emerald-400"
           />
         </div>
       </div>
 
       <div>
         <label
-          htmlFor="b2b-direct-url"
+          htmlFor="direct-storefront-url"
           className="block text-xs font-semibold text-slate-300 mb-1"
         >
-          Direct Storefront Deep-Link URL
+          Direct Storefront HTTPS URL
         </label>
         <input
-          id="b2b-direct-url"
+          id="direct-storefront-url"
           type="url"
           value={directOrderUrl}
           onChange={(e) => setDirectOrderUrl(e.target.value)}
-          placeholder={`https://direct.bottomup.com.au/${venue.slug}`}
-          className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:outline-2 focus:outline-emerald-500"
+          className="w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-base sm:text-sm text-slate-200 focus:outline-2 focus:outline-emerald-400"
         />
       </div>
 
       <div>
         <label
-          htmlFor="b2b-direct-promo"
+          htmlFor="direct-promo-note"
           className="block text-xs font-semibold text-slate-300 mb-1"
         >
-          Diner Direct Incentive Note (Shown on Dish & Smart Cart Cards)
+          Diner Direct Perk Banner
         </label>
         <input
-          id="b2b-direct-promo"
+          id="direct-promo-note"
           type="text"
+          maxLength={180}
           value={directPromoNote}
           onChange={(e) => setDirectPromoNote(e.target.value)}
-          placeholder="0% Commission Direct · Complimentary Mint Chutney over $40"
-          className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:outline-2 focus:outline-emerald-500"
+          className="w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-base sm:text-sm text-slate-200 focus:outline-2 focus:outline-emerald-400"
         />
       </div>
 
@@ -303,150 +249,73 @@ function DirectConfigForm({
       )}
 
       {savedBanner && (
-        <div
-          role="status"
-          className="rounded-xl border border-emerald-500/40 bg-emerald-950/50 p-3 text-xs text-emerald-200 space-y-2"
-        >
-          <div className="flex items-start gap-2">
-            <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
-            <span className="font-semibold">{savedBanner}</span>
-          </div>
-          <button
-            type="button"
-            onClick={onPreviewVenueInDinerView}
-            className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-extrabold text-slate-950 hover:bg-emerald-400 cursor-pointer"
-          >
-            <span>Verify Live in Diner View</span>
-            <ArrowUpRight className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        <p className="rounded-xl border border-emerald-500/40 bg-emerald-950/60 px-3 py-2 text-xs font-semibold text-emerald-200">
+          {savedBanner}
+        </p>
       )}
 
       <button
         type="submit"
         disabled={saving}
-        className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition-colors cursor-pointer"
+        className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-extrabold text-slate-950 hover:bg-emerald-400 transition-colors cursor-pointer disabled:opacity-50"
       >
-        <HeartHandshake className="h-4 w-4" />
+        <ShieldCheck className="h-4 w-4" />
         <span>
-          {saving
-            ? "Syncing Direct Channel…"
-            : "Save & Sync Direct Ordering Config"}
+          {saving ? "Saving Direct Config…" : "Save Direct Channel Settings"}
         </span>
       </button>
     </form>
   );
 }
 
-interface WinBackDraftPreset {
-  nonce: number;
-  venueId: string;
-  menuItemId: string;
-  changelog: string;
-  promoCode: string;
-}
-
-interface WinBackLauncherFormProps {
-  venue: Restaurant;
-  ownerToken: string;
-  venueDishes: MenuItem[];
-  allDishReviewsCountForDish: (menuItemId: string) => {
-    lowStarReviews: number;
-    targetedCohort: number;
-  };
-  initialDishId: string;
-  initialChangelog: string;
-  initialPromoCode: string;
-  onLaunched: (result: LaunchWinBackResult) => void;
-  onPreviewDishInDinerView: (dish: MenuItem) => void;
-}
-
-function makeSuggestedPromoCode(
-  dish: MenuItem,
-  vType: VoucherType = "percentage",
-  val = 25
-): string {
-  const token = dish.canonicalDishName
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, "")
-    .slice(0, 6);
-  const safeVal = Math.max(1, Math.round(Number(val) || (vType === "percentage" ? 25 : 8)));
-  return vType === "fixed_aud"
-    ? `${token || "CHEF"}${safeVal}OFF`
-    : `${token || "CHEF"}${safeVal}`;
-}
+// ============================================================================
+// 3-Step Win-Back Campaign Launcher (Tab 4: Win-Back)
+// ============================================================================
 
 function WinBackLauncherForm({
   venue,
-  ownerToken,
   venueDishes,
-  allDishReviewsCountForDish,
+  db,
   initialDishId,
-  initialChangelog,
-  initialPromoCode,
   onLaunched,
-  onPreviewDishInDinerView,
-}: WinBackLauncherFormProps) {
-  const [menuItemId, setMenuItemId] = useState<string>(initialDishId);
-  const [changelog, setChangelog] = useState<string>(initialChangelog);
+}: {
+  venue: Restaurant;
+  venueDishes: MenuItem[];
+  db: BottomUpDatabase;
+  initialDishId?: string | null;
+  onLaunched: (result: LaunchWinBackResult) => void;
+}) {
+  const defaultDish =
+    venueDishes.find((d) => d.id === initialDishId) ??
+    [...venueDishes].sort((a, b) => a.dishRating - b.dishRating)[0];
+
+  const [selectedDishId, setSelectedDishId] = useState<string>(
+    defaultDish?.id ?? ""
+  );
+  const selectedDish =
+    venueDishes.find((d) => d.id === selectedDishId) ?? defaultDish;
+
   const [voucherType, setVoucherType] = useState<VoucherType>("percentage");
   const [voucherValue, setVoucherValue] = useState<string>("25");
-  const [promoCode, setPromoCode] = useState<string>(initialPromoCode);
-  const [promoCodeTouched, setPromoCodeTouched] = useState<boolean>(false);
+  const [promoCode, setPromoCode] = useState<string>(() =>
+    selectedDish ? buildDefaultPromoCode(selectedDish, "percentage", 25) : "CHEF25"
+  );
+  const [promoTouched, setPromoTouched] = useState(false);
+  const [changelog, setChangelog] = useState<string>(
+    "Moved black urad dal prep to 18-hour overnight slow simmer + added 60-second live coal ghee dhungar finish before service."
+  );
   const [campaignTitle, setCampaignTitle] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [launchedResult, setLaunchedResult] =
     useState<LaunchWinBackResult | null>(null);
 
-  const selectedDish =
-    venueDishes.find((d) => d.id === menuItemId) ?? venueDishes[0];
-
-  const handleDishSelect = (nextId: string) => {
-    setMenuItemId(nextId);
-    setPromoCodeTouched(false);
-    const nextDish = venueDishes.find((d) => d.id === nextId);
-    if (nextDish) {
-      setPromoCode(
-        makeSuggestedPromoCode(nextDish, voucherType, Number(voucherValue))
-      );
-      if (nextDish.recipeUpdateChangelog) {
-        setChangelog(nextDish.recipeUpdateChangelog);
-      } else {
-        setChangelog(
-          `Upgraded ${nextDish.name} kitchen prep: extended slow-simmer aromatherapy, balanced seasoning to order, and stepped up portion weight by 15%.`
-        );
-      }
-    }
-  };
-
-  const handleSwitchVoucherType = (nextType: VoucherType) => {
-    setVoucherType(nextType);
-    const nextValStr = nextType === "percentage" ? "25" : "8";
-    setVoucherValue(nextValStr);
-    if (!promoCodeTouched && selectedDish) {
-      setPromoCode(
-        makeSuggestedPromoCode(selectedDish, nextType, Number(nextValStr))
-      );
-    }
-  };
-
-  const handleVoucherValueChange = (nextValStr: string) => {
-    setVoucherValue(nextValStr);
-    if (!promoCodeTouched && selectedDish) {
-      setPromoCode(
-        makeSuggestedPromoCode(selectedDish, voucherType, Number(nextValStr))
-      );
-    }
-  };
-
   if (!selectedDish) return null;
 
-  const { lowStarReviews, targetedCohort } = allDishReviewsCountForDish(
-    selectedDish.id
-  );
-
-  // Projected recovery modeling ~38% re-order rate scoring 4.9★ on improved recipe
+  const lowStarReviews = db.dishReviews.filter(
+    (r) => r.menuItemId === selectedDish.id && r.rating < 4
+  ).length;
+  const targetedCohort = Math.max(14, lowStarReviews * 9 + 6);
   const projectedReTastes = Math.max(4, Math.round(targetedCohort * 0.38));
   const projectedNewRating = roundToOneDecimal(
     Math.min(
@@ -457,10 +326,32 @@ function WinBackLauncherForm({
           Math.min(8, Math.ceil(projectedReTastes * 0.55)))
     )
   );
-  const projectedRatingLift = roundToOneDecimal(
-    Math.max(0.1, projectedNewRating - selectedDish.dishRating)
-  );
-  const projectedAnnualLtvAud = roundToCents(projectedReTastes * 185);
+
+  const handleDishChange = (nextId: string) => {
+    setSelectedDishId(nextId);
+    setLaunchedResult(null);
+    const nextDish = venueDishes.find((d) => d.id === nextId);
+    if (nextDish && !promoTouched) {
+      setPromoCode(
+        buildDefaultPromoCode(
+          nextDish,
+          voucherType,
+          Number(voucherValue) || 25
+        )
+      );
+    }
+  };
+
+  const handleVoucherTypeSwitch = (nextType: VoucherType) => {
+    setVoucherType(nextType);
+    const nextVal = nextType === "fixed_aud" ? "6" : "25";
+    setVoucherValue(nextVal);
+    if (!promoTouched) {
+      setPromoCode(
+        buildDefaultPromoCode(selectedDish, nextType, Number(nextVal))
+      );
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -471,7 +362,7 @@ function WinBackLauncherForm({
     try {
       const res = await fetch("/api/b2b/win-back", {
         method: "POST",
-        headers: buildB2BJsonHeaders(ownerToken),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           restaurantId: venue.id,
           menuItemId: selectedDish.id,
@@ -504,94 +395,85 @@ function WinBackLauncherForm({
   return (
     <form
       onSubmit={handleSubmit}
-      className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 space-y-4"
+      className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 sm:p-5 space-y-4"
     >
       <div>
         <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">
-          Closed-Loop Reputation Recovery
+          3-Step Closed-Loop Recovery
         </span>
-        <h4 className="text-base font-bold text-white">
-          Launch &ldquo;Recipe Improved&rdquo; Win-Back Campaign
-        </h4>
+        <h3 className="text-base font-bold text-white">
+          Publish Recipe Upgrade &amp; Win-Back Voucher
+        </h3>
         <p className="text-xs text-slate-400 mt-0.5">
-          Publishes a verified{" "}
-          <span className="text-emerald-300 font-semibold">
-            ✨ Chef Updated Recipe
-          </span>{" "}
-          badge + direct voucher code to past &lt; 4★ reviewers and live Dish
-          Cards.
+          Attaches a verified{" "}
+          <span className="text-emerald-300 font-semibold">● Chef Updated</span>{" "}
+          pill to your dish and invites past &lt; 4★ reviewers back.
         </p>
       </div>
 
-      <div className="grid gap-3.5 sm:grid-cols-2">
-        <div>
-          <label
-            htmlFor="winback-dish-select"
-            className="block text-xs font-semibold text-slate-300 mb-1"
-          >
-            Target Menu Item
-          </label>
-          <select
-            id="winback-dish-select"
-            value={selectedDish.id}
-            onChange={(e) => handleDishSelect(e.target.value)}
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-white focus:outline-2 focus:outline-amber-400"
-          >
-            {venueDishes.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name} ({d.dishRating.toFixed(1)}★ ·{" "}
-                {formatAud(d.basePriceAud)})
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label
-            htmlFor="winback-title-input"
-            className="block text-xs font-semibold text-slate-300 mb-1"
-          >
-            Campaign Headline (Optional)
-          </label>
-          <input
-            id="winback-title-input"
-            type="text"
-            value={campaignTitle}
-            onChange={(e) => setCampaignTitle(e.target.value)}
-            placeholder={`Chef Upgraded ${selectedDish.name} — Re-Taste Invite`}
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-2 focus:outline-amber-400"
-          />
+      {/* Step 1: Select Dish Pills */}
+      <div>
+        <span className="block text-xs font-bold text-slate-300 mb-1.5">
+          1. Select Dish on Your Menu
+        </span>
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+          {venueDishes.map((dish) => {
+            const active = dish.id === selectedDish.id;
+            return (
+              <button
+                key={dish.id}
+                type="button"
+                onClick={() => handleDishChange(dish.id)}
+                className={`shrink-0 min-h-10 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer tabular-nums ${
+                  active
+                    ? "border-amber-400 bg-amber-400 text-slate-950"
+                    : "border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500"
+                }`}
+              >
+                {dish.name} · {dish.dishRating.toFixed(1)}★
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      <div>
+      {/* Step 2: Kitchen Changelog */}
+      <div className="space-y-2">
         <label
-          htmlFor="winback-changelog-textarea"
-          className="block text-xs font-semibold text-slate-300 mb-1"
+          htmlFor="winback-changelog"
+          className="block text-xs font-bold text-slate-300"
         >
-          Chef Recipe Upgrade Changelog (Shown publicly to diners)
+          2. Kitchen Recipe Upgrade Note (Shown to Diners)
         </label>
         <textarea
-          id="winback-changelog-textarea"
+          id="winback-changelog"
           rows={3}
           required
           value={changelog}
           onChange={(e) => setChangelog(e.target.value)}
-          placeholder="Describe what changed in the kitchen (e.g. 18-hour overnight slow simmer + live coal ghee dhungar smoke)…"
-          className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-2 focus:outline-amber-400"
+          className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-base sm:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-2 focus:outline-amber-400"
+        />
+        <input
+          type="text"
+          value={campaignTitle}
+          onChange={(e) => setCampaignTitle(e.target.value)}
+          placeholder={`Optional headline: Chef Upgraded ${selectedDish.name} — Re-Taste Invite`}
+          aria-label="Campaign headline"
+          className="w-full min-h-10 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-base sm:text-xs text-slate-200 placeholder:text-slate-500 focus:outline-2 focus:outline-amber-400"
         />
       </div>
 
-      <div className="grid gap-3.5 sm:grid-cols-3">
-        <div>
-          <span className="block text-xs font-semibold text-slate-300 mb-1">
-            Voucher Type
-          </span>
+      {/* Step 3: Voucher Offer */}
+      <div className="space-y-2">
+        <span className="block text-xs font-bold text-slate-300">
+          3. Re-Taste Voucher &amp; Promo Code
+        </span>
+        <div className="grid gap-3 sm:grid-cols-3">
           <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-700 bg-slate-950 p-1">
             <button
               type="button"
-              onClick={() => handleSwitchVoucherType("percentage")}
-              className={`rounded-lg py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+              onClick={() => handleVoucherTypeSwitch("percentage")}
+              className={`min-h-9 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 voucherType === "percentage"
                   ? "bg-amber-400 text-slate-950"
                   : "text-slate-300 hover:text-white"
@@ -601,8 +483,8 @@ function WinBackLauncherForm({
             </button>
             <button
               type="button"
-              onClick={() => handleSwitchVoucherType("fixed_aud")}
-              className={`rounded-lg py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+              onClick={() => handleVoucherTypeSwitch("fixed_aud")}
+              className={`min-h-9 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 voucherType === "fixed_aud"
                   ? "bg-amber-400 text-slate-950"
                   : "text-slate-300 hover:text-white"
@@ -611,90 +493,60 @@ function WinBackLauncherForm({
               $AUD Off
             </button>
           </div>
-        </div>
 
-        <div>
-          <label
-            htmlFor="winback-voucher-value"
-            className="block text-xs font-semibold text-slate-300 mb-1"
-          >
-            {voucherType === "percentage"
-              ? "Discount % (5–50%)"
-              : "Fixed Discount ($2–$30 AUD)"}
-          </label>
           <input
-            id="winback-voucher-value"
             type="number"
             min={voucherType === "percentage" ? 5 : 2}
             max={voucherType === "percentage" ? 50 : 30}
             step={voucherType === "percentage" ? 1 : 0.5}
             value={voucherValue}
-            onChange={(e) => handleVoucherValueChange(e.target.value)}
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-bold text-white tabular-nums focus:outline-2 focus:outline-amber-400"
+            onChange={(e) => {
+              setVoucherValue(e.target.value);
+              if (!promoTouched) {
+                setPromoCode(
+                  buildDefaultPromoCode(
+                    selectedDish,
+                    voucherType,
+                    Number(e.target.value) || 10
+                  )
+                );
+              }
+            }}
+            aria-label="Voucher discount value"
+            className="w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-base sm:text-sm font-bold text-white tabular-nums focus:outline-2 focus:outline-amber-400"
           />
-        </div>
 
-        <div>
-          <label
-            htmlFor="winback-promo-code"
-            className="block text-xs font-semibold text-slate-300 mb-1"
-          >
-            Direct Promo Code
-          </label>
           <input
-            id="winback-promo-code"
             type="text"
             required
             value={promoCode}
             onChange={(e) => {
-              setPromoCodeTouched(true);
+              setPromoTouched(true);
               setPromoCode(e.target.value.toUpperCase());
             }}
-            placeholder={
-              voucherType === "fixed_aud" ? "DAALMA8OFF" : "COALDAAL25"
-            }
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs font-bold uppercase text-amber-300 focus:outline-2 focus:outline-amber-400"
+            aria-label="Direct promo code"
+            className="w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 font-mono text-base sm:text-sm font-bold uppercase text-amber-300 focus:outline-2 focus:outline-amber-400"
           />
         </div>
       </div>
 
-      {/* Live Cohort & Projected Recovery Impact Box */}
-      <div className="grid gap-2.5 sm:grid-cols-3 rounded-xl border border-slate-800 bg-slate-950/90 p-3.5 text-xs tabular-nums">
+      {/* Compact Projected Recovery Strip */}
+      <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs tabular-nums">
         <div>
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            Targeted &lt; 4★ Cohort
+          <div className="text-[10px] font-bold uppercase text-slate-400">
+            Targeted &lt; 4★ Diners
           </div>
-          <div className="mt-0.5 text-base font-extrabold text-white">
+          <div className="mt-0.5 text-sm font-extrabold text-white">
             {targetedCohort} local diners
           </div>
-          <div className="text-[11px] text-slate-400">
-            ({lowStarReviews} verified &lt; 4★ sample reviews)
-          </div>
         </div>
-
         <div>
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            Projected Star Recovery
+          <div className="text-[10px] font-bold uppercase text-slate-400">
+            Projected Dish Recovery
           </div>
-          <div className="mt-0.5 text-base font-extrabold text-emerald-400">
+          <div className="mt-0.5 text-sm font-extrabold text-emerald-400">
             {selectedDish.dishRating.toFixed(1)}★ →{" "}
             {projectedNewRating.toFixed(1)}★
-          </div>
-          <div className="text-[11px] text-emerald-300/80">
-            +{projectedRatingLift.toFixed(1)}★ dish lift (~{projectedReTastes}{" "}
-            re-tastes)
-          </div>
-        </div>
-
-        <div>
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            Projected Recovered LTV
-          </div>
-          <div className="mt-0.5 text-base font-extrabold text-amber-300">
-            {formatAud(projectedAnnualLtvAud)}/yr
-          </div>
-          <div className="text-[11px] text-slate-400">
-            Direct repeat regulars retained
           </div>
         </div>
       </div>
@@ -708,1731 +560,885 @@ function WinBackLauncherForm({
       {launchedResult && (
         <div
           role="status"
-          className="rounded-xl border border-emerald-500/50 bg-emerald-950/60 p-3.5 text-xs text-emerald-100 space-y-2"
+          className="rounded-xl border border-emerald-500/40 bg-emerald-950/60 p-3 text-xs text-emerald-100"
         >
-          <div className="flex items-start gap-2">
-            <Sparkles className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold">
-                Win-Back Campaign Live ({launchedResult.campaign.promoCode}) —{" "}
-                {launchedResult.campaign.targetedReviewerCount} past &lt; 4★
-                diners invited!
-              </p>
-              <p className="text-emerald-200/90 mt-0.5">
-                {launchedResult.updatedMenuItem.name} now carries the verified{" "}
-                <strong>✨ Chef Updated Recipe</strong> badge across Diner View,
-                and any linked Diagnostic Alert has been marked{" "}
-                <strong>Resolved</strong>.
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() =>
-              onPreviewDishInDinerView(launchedResult.updatedMenuItem)
-            }
-            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-[11px] font-extrabold text-slate-950 hover:bg-amber-300 cursor-pointer"
-          >
-            <span>
-              Inspect &ldquo;{launchedResult.updatedMenuItem.name}&rdquo; Badge
-              in Diner View
-            </span>
-            <ArrowUpRight className="h-3.5 w-3.5" />
-          </button>
+          <strong>Live ({launchedResult.campaign.promoCode}):</strong> Invited{" "}
+          {launchedResult.campaign.targetedReviewerCount} past &lt; 4★ diners
+          and marked linked alerts Resolved!
         </div>
       )}
 
       <button
         type="submit"
         disabled={submitting}
-        className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-3 text-xs font-extrabold text-slate-950 hover:bg-amber-300 disabled:opacity-50 transition-colors cursor-pointer"
+        className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-3 text-sm font-extrabold text-slate-950 hover:bg-amber-300 transition-colors cursor-pointer disabled:opacity-50"
       >
         <Rocket className="h-4 w-4" />
         <span>
           {submitting
-            ? "Publishing Recipe Upgrade & Inviting Diners…"
-            : `🚀 Publish Recipe Upgrade & Launch ${promoCode || "WINBACK"}`}
+            ? "Launching Win-Back…"
+            : `Launch Win-Back (${promoCode})`}
         </span>
       </button>
     </form>
   );
 }
 
+// ============================================================================
+// Main Scoped Mobile-First Restaurant Owner App
+// ============================================================================
+
 export function B2BOwnerPortal({
   db,
-  selectedCity,
+  sessionUser,
+  activeTab,
+  onSelectTab,
   onDatabaseUpdated,
-  onPreviewInDinerView,
 }: B2BOwnerPortalProps) {
-  const ownerToken = useSyncExternalStore(
-    subscribeB2BToken,
-    getB2BTokenClientSnapshot,
-    getB2BTokenServerSnapshot
+  const venue = useMemo(
+    () =>
+      db.restaurants.find((r) => r.id === sessionUser.managedRestaurantId) ??
+      null,
+    [db.restaurants, sessionUser.managedRestaurantId]
   );
-  const [isTokenPopoverOpen, setIsTokenPopoverOpen] = useState(false);
-  const [tokenInputDraft, setTokenInputDraft] = useState("");
-  const [alertErrorMsg, setAlertErrorMsg] = useState<string | null>(null);
 
-  const handleSaveOwnerToken = (nextToken: string) => {
-    try {
-      const clean = nextToken.trim();
-      if (clean) {
-        window.sessionStorage.setItem(B2B_TOKEN_SESSION_KEY, clean);
-      } else {
-        window.sessionStorage.removeItem(B2B_TOKEN_SESSION_KEY);
-      }
-      window.dispatchEvent(new Event(B2B_TOKEN_EVENT));
-    } catch {
-      // Ignore sessionStorage errors
-    }
-    setIsTokenPopoverOpen(false);
-  };
-
-  const defaultVenueIdForCity =
-    selectedCity === "Melbourne"
-      ? "rest-flinders-pavilion"
-      : "rest-crown-spice";
-
-  const [manualVenueSelection, setManualVenueSelection] = useState<{
-    cityScope: CityFilter;
-    venueId: string;
-  } | null>(null);
-
-  const activeVenueId =
-    manualVenueSelection && manualVenueSelection.cityScope === selectedCity
-      ? manualVenueSelection.venueId
-      : defaultVenueIdForCity;
-
-  const activeVenue =
-    db.restaurants.find((r) => r.id === activeVenueId) ?? db.restaurants[0];
-
-  const handleSelectVenue = (venueId: string) => {
-    setManualVenueSelection({ cityScope: selectedCity, venueId });
-  };
-
-  // Dish radar selection defaults to the venue's lowest-rated / Paradox dish
   const venueDishes = useMemo(
     () =>
-      db.menuItems
-        .filter((m) => m.restaurantId === activeVenue.id)
-        .sort((a, b) => a.dishRating - b.dishRating),
-    [db.menuItems, activeVenue.id]
+      venue
+        ? db.menuItems
+            .filter((m) => m.restaurantId === venue.id)
+            .sort((a, b) => a.dishRating - b.dishRating)
+        : [],
+    [db.menuItems, venue]
   );
 
-  const defaultParadoxDish = venueDishes[0];
-
-  const [radarDishSelection, setRadarDishSelection] = useState<{
-    venueId: string;
-    dishId: string;
-  } | null>(null);
-
-  const selectedRadarDish =
-    (radarDishSelection?.venueId === activeVenue.id
-      ? venueDishes.find((d) => d.id === radarDishSelection.dishId)
-      : undefined) ?? defaultParadoxDish;
-
-  // Interactive ROI Calculator Sliders
-  const [monthlyConvertedOrders, setMonthlyConvertedOrders] =
-    useState<number>(150);
-  const [avgDirectBasketAud, setAvgDirectBasketAud] = useState<number>(54);
-
-  // Alert status mutation loading state
+  const [rivalDishId, setRivalDishId] = useState<string>("");
+  const [winBackPreselectedDishId, setWinBackPreselectedDishId] = useState<
+    string | null
+  >(null);
+  const [winBackFormNonce, setWinBackFormNonce] = useState(0);
   const [updatingAlertId, setUpdatingAlertId] = useState<string | null>(null);
-  const [showAllNetworkCampaigns, setShowAllNetworkCampaigns] =
-    useState<boolean>(true);
-
-  // Win-back prefill state triggered from Alert Cards or Dish Matrix
-  const [winBackPreset, setWinBackPreset] =
-    useState<WinBackDraftPreset | null>(null);
-
-  const diagnosticsRef = useRef<HTMLElement>(null);
-  const radarRef = useRef<HTMLElement>(null);
-  const directRef = useRef<HTMLElement>(null);
-  const winBackRef = useRef<HTMLElement>(null);
-
-  // Venue-specific alerts, campaigns, and direct orders
-  const venueAlerts = useMemo(
-    () => db.diagnosticAlerts.filter((a) => a.restaurantId === activeVenue.id),
-    [db.diagnosticAlerts, activeVenue.id]
+  const [expandedMenuDishId, setExpandedMenuDishId] = useState<string | null>(
+    null
   );
+  const [monthlyAppOrdersSlider, setMonthlyAppOrdersSlider] =
+    useState<number>(320);
 
-  const venueCampaigns = useMemo(
-    () => db.winBackCampaigns.filter((c) => c.restaurantId === activeVenue.id),
-    [db.winBackCampaigns, activeVenue.id]
-  );
-
-  const displayedCampaigns: WinBackCampaign[] = showAllNetworkCampaigns
-    ? [
-        ...venueCampaigns,
-        ...db.winBackCampaigns.filter((c) => c.restaurantId !== activeVenue.id),
-      ]
-    : venueCampaigns;
-
-  const venueDirectOrders = useMemo(
-    () => db.directOrders.filter((o) => o.restaurantId === activeVenue.id),
-    [db.directOrders, activeVenue.id]
-  );
-
-  // KPI computations
-  const dishWeightedAvg = useMemo(() => {
-    const totalReviews = venueDishes.reduce((acc, d) => acc + d.reviewCount, 0);
-    if (totalReviews === 0) return activeVenue.venueRating;
-    const weightedSum = venueDishes.reduce(
-      (acc, d) => acc + d.dishRating * d.reviewCount,
-      0
+  if (!venue) {
+    return (
+      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-10 text-center text-slate-300">
+        <p className="text-sm font-semibold">
+          Assigned restaurant could not be found for this owner session.
+        </p>
+      </main>
     );
-    return roundToOneDecimal(weightedSum / totalReviews);
-  }, [venueDishes, activeVenue.venueRating]);
+  }
 
-  const monthlyRevenueAtRiskAud = useMemo(
-    () =>
-      venueAlerts
-        .filter((a) => a.status !== "resolved" && a.severity !== "opportunity")
-        .reduce((acc, a) => acc + a.estimatedMonthlyRevenueAtRiskAud, 0),
-    [venueAlerts]
+  // Strictly scoped collections for this owner's restaurant
+  const venueAlerts = db.diagnosticAlerts.filter(
+    (a) => a.restaurantId === venue.id
   );
+  const openAlerts = venueAlerts.filter((a) => a.status !== "resolved");
+  const venueOrders = db.directOrders.filter(
+    (o) => o.restaurantId === venue.id
+  );
+  const venueCampaigns = db.winBackCampaigns.filter(
+    (c) => c.restaurantId === venue.id
+  );
+  const activeCampaigns = venueCampaigns.filter((c) => c.status === "active");
 
-  const monthlyOpportunityUpsideAud = useMemo(
-    () =>
-      venueAlerts
-        .filter((a) => a.status !== "resolved" && a.severity === "opportunity")
-        .reduce((acc, a) => acc + a.estimatedMonthlyRevenueAtRiskAud, 0),
-    [venueAlerts]
-  );
+  const menuAvgRating =
+    venueDishes.length > 0
+      ? roundToOneDecimal(
+          venueDishes.reduce((s, d) => s + d.dishRating, 0) / venueDishes.length
+        )
+      : venue.venueRating;
 
-  // 30% Aggregator Commission ROI Math
-  const monthlyDirectGmvAud = roundToCents(
-    monthlyConvertedOrders * avgDirectBasketAud
+  const directSavedTotalAud = roundToCents(
+    venueOrders.reduce((s, o) => s + o.savedVsAggregatorAud, 0)
   );
-  const grossAggregatorTaxSavedAud = roundToCents(monthlyDirectGmvAud * 0.3);
-  const netMonthlyRetainedProfitAud = roundToCents(
-    grossAggregatorTaxSavedAud - BOTTOMUP_PRO_MONTHLY_AUD
-  );
-  const annualisedRetainedProfitAud = roundToCents(
-    netMonthlyRetainedProfitAud * 12
-  );
-  const breakEvenMonthlyOrders = Math.max(
-    1,
-    Math.ceil(
-      BOTTOMUP_PRO_MONTHLY_AUD / Math.max(1, avgDirectBasketAud * 0.3)
-    )
+  const monthlyRiskAud = roundToCents(
+    openAlerts
+      .filter((a) => a.severity !== "opportunity")
+      .reduce((s, a) => s + a.estimatedMonthlyRevenueAtRiskAud, 0)
   );
 
-  const realizedDirectSavedAud = useMemo(
-    () =>
-      roundToCents(
-        venueDirectOrders.reduce((acc, o) => acc + o.savedVsAggregatorAud, 0)
-      ),
-    [venueDirectOrders]
+  // Selected dish for 5km Rivals leaderboard
+  const activeRivalDish =
+    venueDishes.find((d) => d.id === rivalDishId) ?? venueDishes[0] ?? null;
+
+  const rivalBenchmark = activeRivalDish
+    ? get5kmDishBenchmarks(
+        activeRivalDish,
+        venue,
+        db.menuItems,
+        db.restaurants,
+        5
+      )
+    : null;
+
+  // 30% App Tax ROI Calculator Math
+  const avgDirectBasketAud = 48;
+  const shiftedDirectOrders = Math.round(monthlyAppOrdersSlider * 0.35);
+  const monthlyCommissionSavedAud = roundToCents(
+    shiftedDirectOrders * avgDirectBasketAud * 0.3
   );
-
-  // 5km Competitor Dish Radar Benchmark
-  const radarBenchmark = useMemo(() => {
-    if (!selectedRadarDish) return null;
-    return get5kmDishBenchmarks(
-      selectedRadarDish,
-      activeVenue,
-      db.menuItems,
-      db.restaurants,
-      5
-    );
-  }, [selectedRadarDish, activeVenue, db.menuItems, db.restaurants]);
-
-  const top5kmLeader = radarBenchmark?.peers[0] ?? null;
-
-  const restaurantMap = useMemo(
-    () => new Map(db.restaurants.map((r) => [r.id, r])),
-    [db.restaurants]
-  );
-  const menuItemMap = useMemo(
-    () => new Map(db.menuItems.map((m) => [m.id, m])),
-    [db.menuItems]
+  const netMonthlyGainAfterProAud = roundToCents(
+    monthlyCommissionSavedAud - BOTTOMUP_PRO_MONTHLY_AUD
   );
 
   const handleUpdateAlertStatus = async (
-    alertId: string,
-    status: DiagnosticAlertStatus
+    alert: DiagnosticAlert,
+    nextStatus: DiagnosticAlertStatus
   ) => {
-    setUpdatingAlertId(alertId);
-    setAlertErrorMsg(null);
+    setUpdatingAlertId(alert.id);
     try {
       const res = await fetch("/api/b2b/alerts", {
         method: "PATCH",
-        headers: buildB2BJsonHeaders(ownerToken),
-        body: JSON.stringify({ alertId, status }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          alertId: alert.id,
+          status: nextStatus,
+        }),
       });
       const payload = await res.json();
-      if (!res.ok || !payload.ok) {
-        setAlertErrorMsg(
-          payload.error || "Failed to update diagnostic alert."
-        );
-        return;
-      }
-      if (payload.alert) {
-        const updatedAlert = payload.alert as DiagnosticAlert;
+      if (res.ok && payload.ok && payload.alert) {
+        const updated = payload.alert as DiagnosticAlert;
         onDatabaseUpdated(
           (prev) => ({
             ...prev,
             diagnosticAlerts: prev.diagnosticAlerts.map((a) =>
-              a.id === updatedAlert.id ? updatedAlert : a
+              a.id === updated.id ? updated : a
             ),
             lastUpdatedAt: new Date().toISOString(),
           }),
-          `Diagnostic alert marked as ${updatedAlert.status}.`
+          `Alert marked ${updated.status}.`
         );
       }
-    } catch {
-      setAlertErrorMsg("Unable to reach B2B alert endpoint.");
     } finally {
       setUpdatingAlertId(null);
     }
   };
 
-  const handlePrefillWinBack = (dish: MenuItem, alertForDish?: DiagnosticAlert) => {
-    const suggestedChangelog =
-      alertForDish?.recommendedFix ??
-      dish.recipeUpdateChangelog ??
-      `Upgraded ${dish.name}: extended slow-cooked aromatic base, freshly toasted spices, and increased portion weight by 15%.`;
-
-    setWinBackPreset((prev) => ({
-      nonce: (prev?.nonce ?? 0) + 1,
-      venueId: activeVenue.id,
-      menuItemId: dish.id,
-      changelog: suggestedChangelog,
-      promoCode: makeSuggestedPromoCode(dish),
-    }));
-
-    winBackRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-
-  const activePresetForVenue =
-    winBackPreset && winBackPreset.venueId === activeVenue.id
-      ? winBackPreset
-      : null;
-
-  const defaultWinBackDish = defaultParadoxDish ?? venueDishes[0];
-  const defaultAlertForWinBackDish = venueAlerts.find(
-    (a) => a.menuItemId === defaultWinBackDish?.id
-  );
-
-  const featuredDemoVenues: { id: string; badge: string }[] = [
-    {
-      id: "rest-crown-spice",
-      badge: "Crown St Spice Room (SYD · Critical Daal Paradox)",
-    },
-    {
-      id: "rest-oxford-moderne",
-      badge: "Oxford Moderne (SYD · Direct OFF — Enable Live!)",
-    },
-    {
-      id: "rest-flinders-pavilion",
-      badge: "Flinders Lane Pavilion (MEL · CBD Paradox + Direct OFF)",
-    },
-    {
-      id: "rest-glebe-dhaba",
-      badge: "Glebe Point Dhaba (SYD · #1 Hidden Gem Leader)",
-    },
-    {
-      id: "rest-chapel-hawker",
-      badge: "Chapel St Hawker (MEL · Active WOKHEI25 Win-Back)",
-    },
-  ];
-
   return (
-    <div className="bg-slate-950 text-slate-100 flex-1">
-      <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 space-y-7">
-        {/* ================= EXECUTIVE HEADER & VENUE SWITCHER ================= */}
-        <section className="rounded-3xl border border-slate-800 bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/60 p-6 shadow-xl space-y-5">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div className="space-y-2">
-              <div className="inline-flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-300 border border-emerald-500/30">
-                  <Building2 className="h-3.5 w-3.5" />
-                  <span>BottomUp for Restaurants · B2B Owner Suite</span>
-                </span>
-                <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-semibold text-slate-300 border border-slate-700 tabular-nums">
-                  ABN {activeVenue.abn} · {activeVenue.suburb},{" "}
-                  {activeVenue.state}
-                </span>
-              </div>
-
-              <h1 className="font-editorial text-2xl font-bold tracking-tight text-white sm:text-3xl">
-                {activeVenue.name} — Dish Intelligence & Zero-Commission Console
-              </h1>
-
-              <p className="max-w-3xl text-xs sm:text-sm text-slate-300 leading-relaxed">
-                Spot the single underperforming plate dragging down your{" "}
-                <strong className="text-white">
-                  {activeVenue.venueRating.toFixed(1)}★
-                </strong>{" "}
-                reputation before diners churn, benchmark against every kitchen
-                within <strong className="text-amber-300">5.0 km</strong>,
-                convert 30%-taxed delivery orders into{" "}
-                <strong className="text-emerald-300">
-                  0%-Commission Direct
-                </strong>{" "}
-                regulars, and invite disappointed diners back when Chef upgrades
-                the recipe.
-              </p>
-            </div>
-
-            {/* Live Sync Diner Preview CTA + Optional Production Token Pill */}
-            <div className="relative flex flex-wrap items-center gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setTokenInputDraft(ownerToken);
-                  setIsTokenPopoverOpen((v) => !v);
-                }}
-                title="Optional: set x-b2b-owner-token when B2B_OWNER_ACCESS_TOKEN is enabled in production"
-                className={`inline-flex items-center gap-1.5 rounded-2xl border px-3.5 py-3 text-xs font-bold transition-colors cursor-pointer ${
-                  ownerToken
-                    ? "border-amber-400/50 bg-amber-400/15 text-amber-200 hover:bg-amber-400/25"
-                    : "border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 hover:text-white"
-                }`}
-              >
-                <Lock className="h-3.5 w-3.5 text-amber-400" />
-                <span>
-                  {ownerToken ? "🔐 Token Active" : "🔐 Production Token"}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onPreviewInDinerView(activeVenue)}
-                className="inline-flex items-center gap-2 rounded-2xl bg-emerald-500 px-4 py-3 text-xs font-extrabold text-slate-950 shadow-lg hover:bg-emerald-400 transition-all cursor-pointer"
-              >
-                <span className="relative flex h-2.5 w-2.5">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-slate-950 opacity-60" />
-                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-slate-950" />
-                </span>
-                <span>🟢 Live Sync Active — Preview in Diner View ↗</span>
-              </button>
-
-              {isTokenPopoverOpen && (
-                <div className="w-full sm:w-80 sm:absolute sm:right-0 sm:top-14 z-30 rounded-2xl border border-slate-700 bg-slate-950 p-4 shadow-2xl space-y-2.5">
-                  <div className="text-xs font-bold text-white">
-                    🔐 B2B Owner Access Token (Session)
-                  </div>
-                  <p className="text-[11px] text-slate-400 leading-relaxed">
-                    Optional in local demo mode. When{" "}
-                    <code className="text-amber-300">
-                      B2B_OWNER_ACCESS_TOKEN
-                    </code>{" "}
-                    is set in production, enter it here to send{" "}
-                    <code className="text-emerald-300">x-b2b-owner-token</code>.
-                  </p>
-                  <input
-                    type="password"
-                    value={tokenInputDraft}
-                    onChange={(e) => setTokenInputDraft(e.target.value)}
-                    placeholder="Paste owner token…"
-                    aria-label="B2B owner access token"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:outline-2 focus:outline-amber-400"
-                  />
-                  <div className="flex items-center justify-end gap-2">
-                    {ownerToken && (
-                      <button
-                        type="button"
-                        onClick={() => handleSaveOwnerToken("")}
-                        className="rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:text-white cursor-pointer"
-                      >
-                        Clear
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setIsTokenPopoverOpen(false)}
-                      className="rounded-lg px-2.5 py-1 text-[11px] font-semibold text-slate-400 hover:text-white cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSaveOwnerToken(tokenInputDraft)}
-                      className="rounded-lg bg-amber-400 px-3 py-1 text-[11px] font-extrabold text-slate-950 hover:bg-amber-300 cursor-pointer"
-                    >
-                      Save in Session
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Managed Venue Switcher + Flagship Story Quick-Pills */}
-          <div className="rounded-2xl border border-slate-800 bg-slate-950/80 p-4 space-y-3">
-            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-              <div className="flex items-center gap-2">
-                <Store className="h-4 w-4 text-amber-400 shrink-0" />
-                <label
-                  htmlFor="b2b-managed-venue-select"
-                  className="text-xs font-extrabold uppercase tracking-wider text-slate-300"
-                >
-                  Switch Managed Venue ({db.restaurants.length} AU Venues):
-                </label>
-              </div>
-
-              <select
-                id="b2b-managed-venue-select"
-                value={activeVenue.id}
-                onChange={(e) => handleSelectVenue(e.target.value)}
-                className="w-full md:w-auto md:min-w-[380px] rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-bold text-white focus:outline-2 focus:outline-emerald-500 cursor-pointer"
-              >
-                {db.restaurants.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.name} — {v.suburb}, {v.city} ({v.venueRating.toFixed(1)}★
-                    · {v.directOrderAvailable ? "Direct ON" : "Direct OFF"})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-bold text-slate-400 mr-1">
-                Demo Spotlights:
-              </span>
-              {featuredDemoVenues.map((fv) => {
-                const isSelected = activeVenue.id === fv.id;
-                return (
-                  <button
-                    key={fv.id}
-                    type="button"
-                    onClick={() => handleSelectVenue(fv.id)}
-                    className={`rounded-full px-3 py-1 text-[11px] font-semibold border transition-colors cursor-pointer ${
-                      isSelected
-                        ? "bg-amber-400 text-slate-950 border-amber-400 font-extrabold"
-                        : "bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500 hover:text-white"
-                    }`}
-                  >
-                    {fv.badge}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* 4-KPI Executive Summary Strip */}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 tabular-nums">
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4">
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-400">
-                <span>Venue ★ vs Dish-Weighted ★</span>
-                <Star className="h-4 w-4 text-amber-400" />
-              </div>
-              <div className="mt-1.5 flex items-baseline gap-2">
-                <span className="text-2xl font-extrabold text-white">
-                  {activeVenue.venueRating.toFixed(1)}★
-                </span>
-                <span className="text-xs text-slate-400">sign vs</span>
-                <span
-                  className={`text-lg font-extrabold ${
-                    dishWeightedAvg >= activeVenue.venueRating
-                      ? "text-emerald-400"
-                      : "text-amber-300"
-                  }`}
-                >
-                  {dishWeightedAvg.toFixed(1)}★ plates
-                </span>
-              </div>
-              <p className="mt-1 text-[11px] text-slate-400">
-                Across {venueDishes.length} dishes &{" "}
-                {activeVenue.venueReviewCount} venue reviews
-              </p>
-            </div>
-
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4">
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-400">
-                <span>
-                  {monthlyRevenueAtRiskAud > 0
-                    ? "Monthly Revenue at Risk"
-                    : monthlyOpportunityUpsideAud > 0
-                    ? "Monthly Hidden-Gem Upside"
-                    : "Monthly Revenue at Risk"}
-                </span>
-                <ShieldAlert
-                  className={`h-4 w-4 ${
-                    monthlyRevenueAtRiskAud > 0
-                      ? "text-rose-400"
-                      : "text-emerald-400"
-                  }`}
-                />
-              </div>
-              <div
-                className={`mt-1.5 text-2xl font-extrabold ${
-                  monthlyRevenueAtRiskAud > 0
-                    ? "text-rose-400"
-                    : "text-emerald-400"
-                }`}
-              >
-                {monthlyRevenueAtRiskAud > 0
-                  ? `${formatAud(monthlyRevenueAtRiskAud)}/mo`
-                  : monthlyOpportunityUpsideAud > 0
-                  ? `+${formatAud(monthlyOpportunityUpsideAud)}/mo`
-                  : "$0.00 — All Clear!"}
-              </div>
-              <p className="mt-1 text-[11px] text-slate-400">
-                {monthlyRevenueAtRiskAud > 0
-                  ? "Unresolved dish-paradox churn exposure"
-                  : monthlyOpportunityUpsideAud > 0
-                  ? "Direct bundle upside from #1 local plate"
-                  : "Zero unresolved dish-drag alerts"}
-              </p>
-            </div>
-
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4">
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-400">
-                <span>Direct Commission Saved</span>
-                <DollarSign className="h-4 w-4 text-emerald-400" />
-              </div>
-              <div
-                className={`mt-1.5 text-2xl font-extrabold ${
-                  netMonthlyRetainedProfitAud >= 0
-                    ? "text-emerald-400"
-                    : "text-amber-300"
-                }`}
-              >
-                {formatSignedAud(netMonthlyRetainedProfitAud)}/mo
-              </div>
-              <p className="mt-1 text-[11px] text-slate-400">
-                Proj. net at {monthlyConvertedOrders} orders ·{" "}
-                {venueDirectOrders.length} live direct orders (
-                {formatAud(realizedDirectSavedAud)} diner fees saved)
-              </p>
-            </div>
-
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4">
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-400">
-                <span>Active Win-Back Campaigns</span>
-                <Megaphone className="h-4 w-4 text-amber-400" />
-              </div>
-              <div className="mt-1.5 text-2xl font-extrabold text-white">
-                {venueCampaigns.filter((c) => c.status === "active").length}{" "}
-                venue ·{" "}
-                <span className="text-base font-bold text-amber-300">
-                  {
-                    db.winBackCampaigns.filter((c) => c.status === "active")
-                      .length
-                  }{" "}
-                  network
-                </span>
-              </div>
-              <p className="mt-1 text-[11px] text-slate-400">
-                {db.winBackCampaigns.reduce(
-                  (acc, c) => acc + c.targetedReviewerCount,
-                  0
-                )}{" "}
-                diners invited ·{" "}
-                {db.winBackCampaigns.reduce(
-                  (acc, c) => acc + c.redemptionsCount,
-                  0
-                )}{" "}
-                verified re-tastes
-              </p>
-            </div>
-          </div>
-
-          {/* Pillar Quick-Jump Navigation */}
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() =>
-                diagnosticsRef.current?.scrollIntoView({ behavior: "smooth" })
-              }
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800/90 px-3 py-1.5 text-xs font-bold text-slate-200 hover:bg-slate-700 border border-slate-700 cursor-pointer"
-            >
-              <AlertTriangle className="h-3.5 w-3.5 text-rose-400" />
-              <span>1. Dish Diagnostics & Alerts</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                radarRef.current?.scrollIntoView({ behavior: "smooth" })
-              }
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800/90 px-3 py-1.5 text-xs font-bold text-slate-200 hover:bg-slate-700 border border-slate-700 cursor-pointer"
-            >
-              <Compass className="h-3.5 w-3.5 text-sky-400" />
-              <span>2. 5 km Competitor Dish Radar</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                directRef.current?.scrollIntoView({ behavior: "smooth" })
-              }
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800/90 px-3 py-1.5 text-xs font-bold text-slate-200 hover:bg-slate-700 border border-slate-700 cursor-pointer"
-            >
-              <Sliders className="h-3.5 w-3.5 text-emerald-400" />
-              <span>3. 0%-Direct Config & 30% Tax ROI</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                winBackRef.current?.scrollIntoView({ behavior: "smooth" })
-              }
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800/90 px-3 py-1.5 text-xs font-bold text-slate-200 hover:bg-slate-700 border border-slate-700 cursor-pointer"
-            >
-              <Rocket className="h-3.5 w-3.5 text-amber-400" />
-              <span>4. Recipe Win-Back Launcher</span>
-            </button>
-          </div>
-        </section>
-
-        {/* ================= PILLAR 1: DISH DIAGNOSTICS & ALERTS ================= */}
-        <section
-          ref={diagnosticsRef}
-          aria-label="Pillar 1: Dish-Level Diagnostics and Early-Warning Alerts"
-          className="rounded-3xl border border-slate-800 bg-slate-900/60 p-6 space-y-6"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-rose-400">
-                Pillar 1 · Early-Warning Culinary Telemetry
-              </span>
-              <h2 className="font-editorial text-xl font-bold text-white sm:text-2xl">
-                Dish-Level Diagnostics & Paradox Alerts
-              </h2>
-            </div>
-            <span className="rounded-full bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-300 border border-slate-700 tabular-nums">
-              {venueAlerts.length}{" "}
-              {venueAlerts.length === 1 ? "alert" : "alerts"} for{" "}
-              {activeVenue.name}
+    <main className="mx-auto w-full max-w-5xl flex-1 px-3.5 pt-4 pb-24 md:pb-10 sm:px-6 lg:px-8 space-y-5 text-slate-100">
+      {/* Compact Single-Venue Identity Banner (Locked to sessionUser.managedRestaurantId) */}
+      <section className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300 border border-emerald-500/30">
+              <Store className="h-3 w-3" />
+              Verified Venue Lock
+            </span>
+            <span className="text-xs text-slate-400">
+              {venue.suburb}, {venue.city} · ABN {venue.abn}
             </span>
           </div>
+          <h1 className="mt-1 truncate font-editorial text-xl sm:text-2xl font-bold text-white">
+            {venue.name}
+          </h1>
+        </div>
 
-          {alertErrorMsg && (
-            <p className="rounded-xl border border-rose-500/40 bg-rose-950/60 px-3.5 py-2.5 text-xs font-semibold text-rose-200">
-              {alertErrorMsg}
-            </p>
-          )}
+        <div className="flex items-center gap-2 shrink-0">
+          <span
+            className={`rounded-full px-3 py-1 text-xs font-bold border tabular-nums ${
+              venue.directOrderAvailable
+                ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                : "bg-amber-500/15 text-amber-300 border-amber-500/30"
+            }`}
+          >
+            {venue.directOrderAvailable
+              ? `0% Direct ON ($${venue.directDeliveryFlatFeeAud.toFixed(2)})`
+              : "0% Direct OFF"}
+          </span>
+        </div>
+      </section>
 
-          {/* Venue Alert Cards */}
-          {venueAlerts.length > 0 ? (
-            <div className="grid gap-4 lg:grid-cols-2">
-              {venueAlerts.map((alert) => {
-                const targetDish = menuItemMap.get(alert.menuItemId);
-                const isUpdating = updatingAlertId === alert.id;
+      {/* =====================================================================
+          TAB 1: OVERVIEW (2x2 KPIs, Scannable Alerts & Read-Only Menu Health)
+         ===================================================================== */}
+      {activeTab === "overview" && (
+        <div className="space-y-5">
+          {/* 2x2 Mobile / 4-Col Desktop KPI Tiles */}
+          <section
+            aria-label="Venue key metrics"
+            className="grid grid-cols-2 gap-3 lg:grid-cols-4 tabular-nums"
+          >
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-3.5">
+              <div className="text-[11px] font-semibold text-slate-400">
+                Venue ★ vs Menu ★
+              </div>
+              <div className="mt-1 flex items-baseline gap-1.5">
+                <span className="text-xl font-extrabold text-white">
+                  {venue.venueRating.toFixed(1)}★
+                </span>
+                <span className="text-xs text-slate-400">
+                  vs {menuAvgRating.toFixed(1)}★
+                </span>
+              </div>
+              <div className="mt-1 text-[11px] text-slate-400">
+                {venueDishes.length} dishes tracked
+              </div>
+            </div>
 
-                const severityStyles =
-                  alert.severity === "critical"
-                    ? "border-rose-500/40 bg-rose-950/30"
-                    : alert.severity === "warning"
-                    ? "border-amber-500/40 bg-amber-950/25"
-                    : "border-emerald-500/40 bg-emerald-950/25";
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-3.5">
+              <div className="text-[11px] font-semibold text-slate-400">
+                Open Alerts
+              </div>
+              <div className="mt-1 text-xl font-extrabold text-rose-400">
+                {openAlerts.length}
+              </div>
+              <div className="mt-1 text-[11px] text-slate-400 truncate">
+                {monthlyRiskAud > 0
+                  ? `${formatAud(monthlyRiskAud)}/mo at risk`
+                  : "All dishes healthy"}
+              </div>
+            </div>
 
-                return (
-                  <article
-                    key={alert.id}
-                    className={`rounded-2xl border p-5 space-y-3.5 ${severityStyles}`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
-                            alert.severity === "critical"
-                              ? "bg-rose-500 text-white"
-                              : alert.severity === "warning"
-                              ? "bg-amber-400 text-slate-950"
-                              : "bg-emerald-400 text-slate-950"
-                          }`}
-                        >
-                          {alert.severity}
-                        </span>
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-3.5">
+              <div className="text-[11px] font-semibold text-slate-400">
+                Direct Fee Savings
+              </div>
+              <div className="mt-1 text-xl font-extrabold text-emerald-400">
+                {formatAud(directSavedTotalAud)}
+              </div>
+              <div className="mt-1 text-[11px] text-slate-400">
+                {venueOrders.length} direct{" "}
+                {venueOrders.length === 1 ? "order" : "orders"}
+              </div>
+            </div>
 
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase border ${
-                            alert.status === "resolved"
-                              ? "bg-emerald-950 text-emerald-300 border-emerald-500/40"
-                              : alert.status === "acknowledged"
-                              ? "bg-amber-950 text-amber-300 border-amber-500/40"
-                              : "bg-slate-900 text-slate-200 border-slate-700"
-                          }`}
-                        >
-                          Status: {alert.status}
-                        </span>
-                      </div>
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-3.5">
+              <div className="text-[11px] font-semibold text-slate-400">
+                Active Win-Backs
+              </div>
+              <div className="mt-1 text-xl font-extrabold text-amber-300">
+                {activeCampaigns.length}
+              </div>
+              <div className="mt-1 text-[11px] text-slate-400">
+                {venue.directOrderAvailable ? "Direct ready" : "Enable Direct →"}
+              </div>
+            </div>
+          </section>
 
-                      <span className="text-xs font-extrabold text-slate-200 tabular-nums">
-                        {alert.severity === "opportunity" ? "Upside " : "Risk "}
-                        {formatAud(alert.estimatedMonthlyRevenueAtRiskAud)}/mo
-                      </span>
-                    </div>
+          {/* Diagnostic Alerts */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-slate-300">
+                Kitchen Diagnostic Alerts ({venueAlerts.length})
+              </h2>
+              {!venue.directOrderAvailable && (
+                <button
+                  type="button"
+                  onClick={() => onSelectTab("direct")}
+                  className="text-xs font-bold text-emerald-400 hover:underline cursor-pointer"
+                >
+                  Turn On 0% Direct →
+                </button>
+              )}
+            </div>
 
-                    <h3 className="text-base font-bold text-white leading-snug">
-                      {alert.title}
-                    </h3>
+            {venueAlerts.length > 0 ? (
+              <div className="grid gap-3">
+                {venueAlerts.map((alert) => {
+                  const isOpportunity = alert.severity === "opportunity";
+                  return (
+                    <article
+                      key={alert.id}
+                      className={`rounded-2xl border p-4 space-y-3 ${
+                        alert.status === "resolved"
+                          ? "border-slate-800 bg-slate-900/50 opacity-80"
+                          : isOpportunity
+                          ? "border-emerald-500/35 bg-emerald-950/25"
+                          : "border-rose-500/35 bg-rose-950/25"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="space-y-1 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${
+                                alert.status === "resolved"
+                                  ? "bg-slate-800 text-slate-300"
+                                  : isOpportunity
+                                  ? "bg-emerald-500 text-slate-950"
+                                  : "bg-rose-500 text-white"
+                              }`}
+                            >
+                              {alert.status === "resolved"
+                                ? "Resolved"
+                                : alert.severity}
+                            </span>
+                            <span className="text-[11px] text-slate-400 tabular-nums">
+                              5km Peer Avg:{" "}
+                              {alert.peerBenchmarkRating5km.toFixed(1)}★
+                            </span>
+                          </div>
+                          <h3 className="text-sm font-bold text-white">
+                            {alert.title}
+                          </h3>
+                        </div>
 
-                    {alert.topComplaintTags.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] text-slate-400">
-                          Recurring diner tags:
-                        </span>
-                        {alert.topComplaintTags.map((tag) => (
-                          <span
-                            key={tag}
-                            className="rounded-md bg-rose-950/90 px-2 py-0.5 text-[11px] font-semibold text-rose-200 border border-rose-500/30"
-                          >
-                            ! &ldquo;{tag}&rdquo;
+                        {alert.estimatedMonthlyRevenueAtRiskAud > 0 && (
+                          <span className="rounded-lg bg-slate-950/80 px-2.5 py-1 text-xs font-bold text-amber-300 border border-slate-800 tabular-nums">
+                            {formatAud(alert.estimatedMonthlyRevenueAtRiskAud)}
+                            /mo
                           </span>
-                        ))}
+                        )}
                       </div>
-                    )}
 
-                    <div className="rounded-xl bg-slate-950/80 p-3 border border-slate-800 space-y-2 text-xs">
-                      <p className="text-slate-300 leading-relaxed">
-                        <strong className="text-white">Root Cause: </strong>
-                        {alert.rootCauseHypothesis}
-                      </p>
-                      <p className="text-emerald-300 leading-relaxed">
-                        <strong className="text-emerald-200">
-                          Recommended Kitchen Action:{" "}
-                        </strong>
+                      <p className="text-xs leading-relaxed text-slate-300">
+                        <strong className="text-white">Fix: </strong>
                         {alert.recommendedFix}
                       </p>
-                    </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <div className="flex flex-wrap items-center gap-2">
+                      {alert.topComplaintTags.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {alert.topComplaintTags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded-md bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-200 border border-rose-500/30"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
                         {alert.status === "open" && (
                           <button
                             type="button"
-                            disabled={isUpdating}
+                            disabled={updatingAlertId === alert.id}
                             onClick={() =>
-                              handleUpdateAlertStatus(alert.id, "acknowledged")
+                              handleUpdateAlertStatus(alert, "acknowledged")
                             }
-                            className="rounded-xl border border-slate-600 bg-slate-900 px-3 py-1.5 text-xs font-bold text-slate-200 hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                            className="min-h-9 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-bold text-slate-200 hover:bg-slate-800 cursor-pointer disabled:opacity-50"
                           >
                             Acknowledge
                           </button>
                         )}
 
-                        {alert.status !== "resolved" ? (
+                        {alert.status !== "resolved" && (
                           <button
                             type="button"
-                            disabled={isUpdating}
+                            disabled={updatingAlertId === alert.id}
                             onClick={() =>
-                              handleUpdateAlertStatus(alert.id, "resolved")
+                              handleUpdateAlertStatus(alert, "resolved")
                             }
-                            className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/50 bg-emerald-950/60 px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-900/60 disabled:opacity-50 cursor-pointer"
+                            className="min-h-9 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 cursor-pointer disabled:opacity-50"
                           >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            <span>Resolve</span>
+                            Mark Resolved
                           </button>
-                        ) : (
+                        )}
+
+                        {!isOpportunity && (
                           <button
                             type="button"
-                            disabled={isUpdating}
-                            onClick={() =>
-                              handleUpdateAlertStatus(alert.id, "open")
-                            }
-                            className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                            onClick={() => {
+                              setWinBackPreselectedDishId(alert.menuItemId);
+                              setWinBackFormNonce((n) => n + 1);
+                              onSelectTab("winback");
+                            }}
+                            className="min-h-9 rounded-xl bg-amber-400 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-amber-300 cursor-pointer"
                           >
-                            Reopen Alert
+                            Fix &amp; Win-Back →
                           </button>
                         )}
                       </div>
-
-                      {targetDish && alert.severity !== "opportunity" && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handlePrefillWinBack(targetDish, alert)
-                          }
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300 transition-colors cursor-pointer"
-                        >
-                          <Rocket className="h-3.5 w-3.5" />
-                          <span>🚀 Fix Recipe & Launch Win-Back</span>
-                        </button>
-                      )}
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-emerald-500/30 bg-emerald-950/20 p-5 flex items-center gap-3 text-xs text-emerald-200">
-              <ShieldCheck className="h-6 w-6 text-emerald-400 shrink-0" />
-              <div>
-                <p className="font-bold text-sm text-white">
-                  Zero Dish-Paradox Warnings on {activeVenue.name}
-                </p>
-                <p className="text-emerald-200/80 mt-0.5">
-                  Every dish on your menu tracks within healthy tolerance of
-                  your {activeVenue.venueRating.toFixed(1)}★ venue score.
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* Full-Menu Dish Health Matrix */}
-          <div className="space-y-3">
-            <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
-              Full-Menu Dish Health Matrix ({venueDishes.length} Plates · Sorted
-              Lowest → Highest ★)
-            </h3>
-
-            <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-950/80">
-              <table className="w-full text-left text-xs tabular-nums">
-                <thead className="border-b border-slate-800 bg-slate-900/90 text-[11px] uppercase tracking-wider text-slate-400">
-                  <tr>
-                    <th className="px-4 py-3 font-bold">Menu Dish</th>
-                    <th className="px-3 py-3 font-bold">Dish ★ vs Venue</th>
-                    <th className="px-3 py-3 font-bold">
-                      Sub-Scores (T / P / V / S)
-                    </th>
-                    <th className="px-3 py-3 font-bold">Base $AUD</th>
-                    <th className="px-3 py-3 font-bold">Key Diner Signals</th>
-                    <th className="px-4 py-3 text-right font-bold">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/80">
-                  {venueDishes.map((dish) => {
-                    const paradox = computeParadoxMetrics(
-                      dish.dishRating,
-                      activeVenue.venueRating
-                    );
-                    const activeWb = db.winBackCampaigns.find(
-                      (c) => c.menuItemId === dish.id && c.status === "active"
-                    );
-                    const linkedAlert = venueAlerts.find(
-                      (a) => a.menuItemId === dish.id
-                    );
-
-                    return (
-                      <tr
-                        key={dish.id}
-                        className="hover:bg-slate-900/60 transition-colors"
-                      >
-                        <td className="px-4 py-3.5">
-                          <div className="font-bold text-white">{dish.name}</div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
-                            <span>{dish.category}</span>
-                            <span>·</span>
-                            <span>{dish.reviewCount} reviews</span>
-                            {(dish.recipeUpdatedAt || activeWb) && (
-                              <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300 border border-emerald-500/30">
-                                ✨ Recipe Updated
-                                {activeWb ? ` (${activeWb.promoCode})` : ""}
-                              </span>
-                            )}
-                          </div>
-                        </td>
-
-                        <td className="px-3 py-3.5">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-extrabold text-white">
-                              {dish.dishRating.toFixed(1)}★
-                            </span>
-                            <ParadoxBadge paradox={paradox} size="sm" />
-                          </div>
-                        </td>
-
-                        <td className="px-3 py-3.5 text-slate-300">
-                          {dish.tasteAvg.toFixed(1)} /{" "}
-                          {dish.portionAvg.toFixed(1)} /{" "}
-                          {dish.valueAvg.toFixed(1)} /{" "}
-                          {dish.spiceAccuracyAvg.toFixed(1)}
-                        </td>
-
-                        <td className="px-3 py-3.5 font-bold text-slate-200">
-                          {formatAud(dish.basePriceAud)}
-                        </td>
-
-                        <td className="px-3 py-3.5">
-                          <div className="flex flex-wrap gap-1">
-                            {dish.constructiveTags.length > 0
-                              ? dish.constructiveTags.slice(0, 2).map((t) => (
-                                  <span
-                                    key={t}
-                                    className="rounded bg-rose-950/80 px-2 py-0.5 text-[10px] font-semibold text-rose-200 border border-rose-500/30"
-                                  >
-                                    ! {t}
-                                  </span>
-                                ))
-                              : dish.topSentimentTags.slice(0, 2).map((t) => (
-                                  <span
-                                    key={t}
-                                    className="rounded bg-emerald-950/70 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 border border-emerald-500/30"
-                                  >
-                                    + {t}
-                                  </span>
-                                ))}
-                          </div>
-                        </td>
-
-                        <td className="px-4 py-3.5 text-right">
-                          <div className="inline-flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRadarDishSelection({
-                                  venueId: activeVenue.id,
-                                  dishId: dish.id,
-                                });
-                                radarRef.current?.scrollIntoView({
-                                  behavior: "smooth",
-                                });
-                              }}
-                              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-sky-300 hover:bg-slate-800 cursor-pointer"
-                            >
-                              5km Radar
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handlePrefillWinBack(dish, linkedAlert)
-                              }
-                              className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-300 hover:bg-amber-500/25 cursor-pointer"
-                            >
-                              Win-Back 🚀
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onPreviewInDinerView(activeVenue, dish)
-                              }
-                              title="Inspect this dish in Diner View"
-                              className="rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-white cursor-pointer"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-
-        {/* ================= PILLAR 2: 5 KM COMPETITOR DISH RADAR ================= */}
-        <section
-          ref={radarRef}
-          aria-label="Pillar 2: 5 km Competitor Dish Radar"
-          className="rounded-3xl border border-slate-800 bg-slate-900/60 p-6 space-y-5"
-        >
-          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            <div>
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-sky-400">
-                Pillar 2 · Hyper-Local Haversine Benchmarking (&le; 5.0 km)
-              </span>
-              <h2 className="font-editorial text-xl font-bold text-white sm:text-2xl">
-                5 km {activeVenue.city} Competitor Dish Radar
-              </h2>
-            </div>
-
-            {selectedRadarDish && (
-              <div className="flex items-center gap-2">
-                <label
-                  htmlFor="radar-dish-picker"
-                  className="text-xs font-bold text-slate-300 shrink-0"
-                >
-                  Benchmark Dish:
-                </label>
-                <select
-                  id="radar-dish-picker"
-                  value={selectedRadarDish.id}
-                  onChange={(e) =>
-                    setRadarDishSelection({
-                      venueId: activeVenue.id,
-                      dishId: e.target.value,
-                    })
-                  }
-                  className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-bold text-white focus:outline-2 focus:outline-sky-400 cursor-pointer"
-                >
-                  {venueDishes.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name} ({d.canonicalDishName} · {d.dishRating.toFixed(1)}
-                      ★)
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-          </div>
-
-          {selectedRadarDish && radarBenchmark && (
-            <>
-              {/* 4 Side-by-Side Radar Metric Cards */}
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 tabular-nums">
-                <div className="rounded-2xl border border-slate-800 bg-slate-950/90 p-4">
-                  <div className="text-[11px] font-bold uppercase text-slate-400">
-                    Local Rank in 5 km
-                  </div>
-                  <div className="mt-1 text-2xl font-extrabold text-white">
-                    #{radarBenchmark.targetRank}{" "}
-                    <span className="text-sm font-semibold text-slate-400">
-                      of {radarBenchmark.peerCount}
-                    </span>
-                  </div>
-                  <div className="mt-1 text-[11px] text-sky-300">
-                    {radarBenchmark.canonicalDishName} kitchens &le; 5.0 km
-                  </div>
-                </div>
-
-                <div className="rounded-2xl border border-slate-800 bg-slate-950/90 p-4">
-                  <div className="text-[11px] font-bold uppercase text-slate-400">
-                    Dish ★ vs 5 km Avg
-                  </div>
-                  <div className="mt-1 flex items-baseline gap-2">
-                    <span
-                      className={`text-2xl font-extrabold ${
-                        selectedRadarDish.dishRating >=
-                        radarBenchmark.peerAvgDishRating
-                          ? "text-emerald-400"
-                          : "text-rose-400"
-                      }`}
-                    >
-                      {selectedRadarDish.dishRating.toFixed(1)}★
-                    </span>
-                    <span className="text-xs text-slate-400">
-                      vs {radarBenchmark.peerAvgDishRating.toFixed(1)}★ peer avg
-                    </span>
-                  </div>
-                  <div className="mt-1 text-[11px] text-slate-400">
-                    {roundToOneDecimal(
-                      selectedRadarDish.dishRating -
-                        radarBenchmark.peerAvgDishRating
-                    ) >= 0
-                      ? "+"
-                      : ""}
-                    {roundToOneDecimal(
-                      selectedRadarDish.dishRating -
-                        radarBenchmark.peerAvgDishRating
-                    ).toFixed(1)}
-                    ★ vs neighbourhood mean
-                  </div>
-                </div>
-
-                <div className="rounded-2xl border border-slate-800 bg-slate-950/90 p-4">
-                  <div className="text-[11px] font-bold uppercase text-slate-400">
-                    Base Price $AUD vs 5 km Avg
-                  </div>
-                  <div className="mt-1 flex items-baseline gap-2">
-                    <span className="text-2xl font-extrabold text-white">
-                      {formatAud(selectedRadarDish.basePriceAud)}
-                    </span>
-                    <span className="text-xs text-slate-400">
-                      vs {formatAud(radarBenchmark.peerAvgPriceAud)}
-                    </span>
-                  </div>
-                  <div className="mt-1 text-[11px] text-slate-400">
-                    {selectedRadarDish.basePriceAud >
-                    radarBenchmark.peerAvgPriceAud
-                      ? `+${formatAud(
-                          roundToCents(
-                            selectedRadarDish.basePriceAud -
-                              radarBenchmark.peerAvgPriceAud
-                          )
-                        )} premium above peers`
-                      : `${formatAud(
-                          roundToCents(
-                            radarBenchmark.peerAvgPriceAud -
-                              selectedRadarDish.basePriceAud
-                          )
-                        )} sharper value than peers`}
-                  </div>
-                </div>
-
-                <div className="rounded-2xl border border-slate-800 bg-slate-950/90 p-4">
-                  <div className="text-[11px] font-bold uppercase text-slate-400">
-                    Verified Dish Review Volume
-                  </div>
-                  <div className="mt-1 text-2xl font-extrabold text-white">
-                    {selectedRadarDish.reviewCount} reviews
-                  </div>
-                  <div className="mt-1 text-[11px] text-slate-400">
-                    {radarBenchmark.peers.reduce(
-                      (acc, p) => acc + p.menuItem.reviewCount,
-                      0
-                    )}{" "}
-                    total {radarBenchmark.canonicalDishName} reviews in 5 km
-                  </div>
-                </div>
-              </div>
-
-              {/* Rival Winning Tags vs Your Complaint Tags Contrast */}
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="rounded-2xl border border-emerald-500/30 bg-emerald-950/20 p-4 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-300">
-                      🏆 #1 5 km Rival Winning Tags
-                    </span>
-                    {top5kmLeader && (
-                      <span className="text-xs font-bold text-white tabular-nums">
-                        {top5kmLeader.restaurant.name} (
-                        {top5kmLeader.menuItem.dishRating.toFixed(1)}★ ·{" "}
-                        {formatAud(top5kmLeader.menuItem.basePriceAud)})
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {(top5kmLeader?.menuItem.topSentimentTags ?? []).map(
-                      (tag) => (
-                        <span
-                          key={tag}
-                          className="rounded-full bg-emerald-500/20 px-3 py-1 text-xs font-bold text-emerald-200 border border-emerald-400/40"
-                        >
-                          ✓ &ldquo;{tag}&rdquo;
-                        </span>
-                      )
-                    )}
-                  </div>
-                </div>
-
-                <div className="rounded-2xl border border-rose-500/30 bg-rose-950/20 p-4 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-rose-300">
-                      ⚠️ Your Constructive / Complaint Tags
-                    </span>
-                    <span className="text-xs font-bold text-white tabular-nums">
-                      {selectedRadarDish.name} (
-                      {selectedRadarDish.dishRating.toFixed(1)}★)
-                    </span>
-                  </div>
-                  {selectedRadarDish.constructiveTags.length > 0 ? (
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {selectedRadarDish.constructiveTags.map((tag) => (
-                        <span
-                          key={tag}
-                          className="rounded-full bg-rose-500/20 px-3 py-1 text-xs font-bold text-rose-200 border border-rose-400/40"
-                        >
-                          ! &ldquo;{tag}&rdquo;
-                        </span>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-xs text-emerald-300 pt-1">
-                      Zero recurring complaint tags — your kitchen leads or
-                      matches top local sentiment!
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              {/* Side-by-Side 5 km Peer Leaderboard */}
-              <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-950/80">
-                <table className="w-full text-left text-xs tabular-nums">
-                  <thead className="border-b border-slate-800 bg-slate-900/90 text-[11px] uppercase tracking-wider text-slate-400">
-                    <tr>
-                      <th className="px-4 py-3 font-bold">5km Rank</th>
-                      <th className="px-3 py-3 font-bold">Venue & Suburb</th>
-                      <th className="px-3 py-3 font-bold">Distance</th>
-                      <th className="px-3 py-3 font-bold">Dish ★</th>
-                      <th className="px-3 py-3 font-bold">Venue Sign ★</th>
-                      <th className="px-3 py-3 font-bold">Base Price</th>
-                      <th className="px-4 py-3 font-bold">Top Diner Tags</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/80">
-                    {radarBenchmark.peers.map((peer) => {
-                      const isYours = peer.restaurant.id === activeVenue.id;
-                      return (
-                        <tr
-                          key={peer.menuItem.id}
-                          className={
-                            isYours
-                              ? "bg-amber-400/10"
-                              : "hover:bg-slate-900/50"
-                          }
-                        >
-                          <td className="px-4 py-3 font-extrabold text-white">
-                            #{peer.rankInRadius}
-                            {isYours && (
-                              <span className="ml-1.5 rounded bg-amber-400 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950">
-                                YOU
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-3 py-3">
-                            <div className="font-bold text-white">
-                              {peer.restaurant.name}
-                            </div>
-                            <div className="text-[11px] text-slate-400">
-                              {peer.menuItem.name} · {peer.restaurant.suburb}
-                            </div>
-                          </td>
-                          <td className="px-3 py-3 text-slate-300">
-                            {peer.distanceKm === 0
-                              ? "0.0 km (Your Kitchen)"
-                              : `${peer.distanceKm.toFixed(1)} km`}
-                          </td>
-                          <td className="px-3 py-3">
-                            <span
-                              className={`rounded-lg px-2 py-1 font-extrabold ${
-                                peer.menuItem.dishRating >= 4.5
-                                  ? "bg-emerald-500/20 text-emerald-300"
-                                  : peer.menuItem.dishRating < 3.8
-                                  ? "bg-rose-500/20 text-rose-300"
-                                  : "bg-slate-800 text-white"
-                              }`}
-                            >
-                              {peer.menuItem.dishRating.toFixed(1)}★
-                            </span>
-                          </td>
-                          <td className="px-3 py-3 text-slate-300">
-                            {peer.restaurant.venueRating.toFixed(1)}★ (
-                            {peer.paradox.shortDeltaText})
-                          </td>
-                          <td className="px-3 py-3 font-bold text-white">
-                            {formatAud(peer.menuItem.basePriceAud)}
-                          </td>
-                          <td className="px-4 py-3">
-                            <div className="flex flex-wrap gap-1">
-                              {peer.menuItem.topSentimentTags
-                                .slice(0, 2)
-                                .map((t) => (
-                                  <span
-                                    key={t}
-                                    className="rounded bg-slate-800 px-2 py-0.5 text-[10px] text-slate-200"
-                                  >
-                                    &ldquo;{t}&rdquo;
-                                  </span>
-                                ))}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-        </section>
-
-        {/* ====== PILLAR 3: 0% DIRECT CONFIGURATOR + 30% APP TAX ROI ====== */}
-        <section
-          ref={directRef}
-          aria-label="Pillar 3: Zero-Commission Direct Ordering and ROI Calculator"
-          className="rounded-3xl border border-slate-800 bg-slate-900/60 p-6 space-y-6"
-        >
-          <div>
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-400">
-              Pillar 3 · Escape the 30% Delivery App Tax
-            </span>
-            <h2 className="font-editorial text-xl font-bold text-white sm:text-2xl">
-              0%-Commission Direct Ordering & Margin Recovery Calculator
-            </h2>
-          </div>
-
-          <div className="grid gap-6 lg:grid-cols-12">
-            {/* Left 6 cols: Keyed Live Direct Ordering Configurator */}
-            <div className="lg:col-span-6">
-              <DirectConfigForm
-                key={`${activeVenue.id}-${activeVenue.directOrderAvailable}-${activeVenue.directDeliveryFlatFeeAud}-${activeVenue.minimumDirectOrderAud}`}
-                venue={activeVenue}
-                ownerToken={ownerToken}
-                onSaved={(result) =>
-                  onDatabaseUpdated(
-                    (prev) => ({
-                      ...prev,
-                      restaurants: prev.restaurants.map((r) =>
-                        r.id === result.updatedRestaurant.id
-                          ? result.updatedRestaurant
-                          : r
-                      ),
-                      partnerListings: result.partnerListings,
-                      lastUpdatedAt: new Date().toISOString(),
-                    }),
-                    `Updated Direct Ordering for ${result.updatedRestaurant.name} — live in Diner View!`
-                  )
-                }
-                onPreviewVenueInDinerView={() =>
-                  onPreviewInDinerView(activeVenue)
-                }
-              />
-            </div>
-
-            {/* Right 6 cols: Interactive 30% App Tax ROI Calculator */}
-            <div className="lg:col-span-6 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 space-y-4 tabular-nums">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
-                    Interactive Margin Simulator · AUD $
-                  </span>
-                  <h4 className="text-base font-bold text-white">
-                    30% Aggregator Commission vs BottomUp Pro ($199/mo Flat)
-                  </h4>
-                </div>
-                <TrendingUp className="h-5 w-5 text-emerald-400 shrink-0" />
-              </div>
-
-              <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950 p-4">
-                <div>
-                  <div className="flex items-center justify-between text-xs font-bold">
-                    <label
-                      htmlFor="roi-orders-slider"
-                      className="text-slate-300"
-                    >
-                      Monthly Orders Converted to BottomUp Direct
-                    </label>
-                    <span className="rounded-lg bg-emerald-500/20 px-2.5 py-0.5 text-emerald-300 border border-emerald-500/30">
-                      {monthlyConvertedOrders} orders / mo
-                    </span>
-                  </div>
-                  <input
-                    id="roi-orders-slider"
-                    type="range"
-                    min={5}
-                    max={600}
-                    step={5}
-                    value={monthlyConvertedOrders}
-                    onChange={(e) =>
-                      setMonthlyConvertedOrders(Number(e.target.value))
-                    }
-                    className="mt-2 w-full accent-emerald-400 cursor-pointer"
-                  />
-                  <div className="flex justify-between text-[10px] text-slate-500">
-                    <span>5 orders/mo</span>
-                    <span>
-                      Break-even: {breakEvenMonthlyOrders} orders/mo
-                    </span>
-                    <span>600 orders/mo</span>
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-slate-800">
-                  <div className="flex items-center justify-between text-xs font-bold">
-                    <label
-                      htmlFor="roi-basket-slider"
-                      className="text-slate-300"
-                    >
-                      Average Direct Basket Size ($AUD)
-                    </label>
-                    <span className="text-white">
-                      {formatAud(avgDirectBasketAud)}
-                    </span>
-                  </div>
-                  <input
-                    id="roi-basket-slider"
-                    type="range"
-                    min={28}
-                    max={120}
-                    step={2}
-                    value={avgDirectBasketAud}
-                    onChange={(e) =>
-                      setAvgDirectBasketAud(Number(e.target.value))
-                    }
-                    className="mt-2 w-full accent-amber-400 cursor-pointer"
-                  />
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-slate-800 bg-slate-950/90 px-3.5 py-2.5 text-[11px] text-slate-300">
-                💡{" "}
-                <strong className="text-white">
-                  Break-Even Threshold: {breakEvenMonthlyOrders} direct
-                  orders/month
-                </strong>{" "}
-                at {formatAud(avgDirectBasketAud)} avg basket covers your entire
-                $199/mo BottomUp Pro plan — every order from #
-                {breakEvenMonthlyOrders + 1} onward is 100% retained margin!
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div className="rounded-xl border border-rose-500/30 bg-rose-950/25 p-3.5">
-                  <div className="text-[10px] font-bold uppercase text-rose-300">
-                    30% Aggregator Cut Avoided
-                  </div>
-                  <div className="mt-1 text-xl font-extrabold text-rose-300">
-                    {formatAud(grossAggregatorTaxSavedAud)}/mo
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-slate-400">
-                    On {formatAud(monthlyDirectGmvAud)} monthly direct GMV
-                  </div>
-                </div>
-
-                <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/35 p-3.5">
-                  <div className="text-[10px] font-bold uppercase text-emerald-300">
-                    Net Kitchen Margin Kept
-                  </div>
-                  <div
-                    className={`mt-1 text-xl font-extrabold ${
-                      netMonthlyRetainedProfitAud >= 0
-                        ? "text-emerald-300"
-                        : "text-amber-300"
-                    }`}
-                  >
-                    {formatSignedAud(netMonthlyRetainedProfitAud)}/mo
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-emerald-200/80">
-                    After $199/mo flat BottomUp Pro SaaS
-                  </div>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-amber-200">
-                  Annualised Kitchen Profit Retained (0% Commission):
-                </span>
-                <span
-                  className={`text-lg font-extrabold ${
-                    annualisedRetainedProfitAud >= 0
-                      ? "text-amber-300"
-                      : "text-rose-300"
-                  }`}
-                >
-                  {formatSignedAud(annualisedRetainedProfitAud, true)} / year
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Live Direct Orders Feed */}
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
-                Live Verified BottomUp Direct Orders — {activeVenue.name} (
-                {venueDirectOrders.length})
-              </h3>
-              <span className="text-[11px] text-slate-400 tabular-nums">
-                Place a Direct Order from Diner View&apos;s Smart Cart to watch
-                it land here live!
-              </span>
-            </div>
-
-            {venueDirectOrders.length > 0 ? (
-              <div className="grid gap-3 md:grid-cols-2">
-                {venueDirectOrders.map((ord) => {
-                  const kitchenKeptAud = roundToCents(ord.subtotalAud * 0.3);
-                  return (
-                    <div
-                      key={ord.id}
-                      className="rounded-2xl border border-slate-800 bg-slate-950/85 p-4 flex items-start justify-between gap-3 text-xs tabular-nums"
-                    >
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono font-bold text-emerald-400">
-                            #{ord.id}
-                          </span>
-                          <span className="font-bold text-white">
-                            {ord.customerName}
-                          </span>
-                          <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300">
-                            {ord.fulfillmentType}
-                          </span>
-                        </div>
-                        <p className="text-slate-400">
-                          {ord.items
-                            .map((i) => `${i.quantity}x ${i.name}`)
-                            .join(" · ")}
-                        </p>
-                      </div>
-
-                      <div className="text-right shrink-0 space-y-0.5">
-                        <div className="text-sm font-extrabold text-white">
-                          {formatAud(ord.totalAud)}
-                        </div>
-                        <div className="text-[10px] font-semibold text-emerald-400">
-                          Diner saved {formatAud(ord.savedVsAggregatorAud)} ·
-                          Kitchen kept +{formatAud(kitchenKeptAud)} (30% app fee
-                          avoided)
-                        </div>
-                      </div>
-                    </div>
+                    </article>
                   );
                 })}
               </div>
             ) : (
-              <div className="rounded-2xl border border-dashed border-slate-700 bg-slate-950/60 p-5 text-center text-xs text-slate-400">
-                {activeVenue.directOrderAvailable
-                  ? `No direct orders recorded yet for ${activeVenue.name}. Add a dish to Smart Cart in Diner View and complete 1-Click Direct Checkout!`
-                  : `${activeVenue.name} currently has Direct Ordering disabled. Toggle "Direct Channel: LIVE" above and save to start receiving 0%-commission orders!`}
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 text-xs text-slate-400">
+                Zero diagnostic alerts flagged for {venue.name}.
               </div>
             )}
-          </div>
-        </section>
+          </section>
 
-        {/* ====== PILLAR 4: RECIPE IMPROVED WIN-BACK LAUNCHER & TRACKER ====== */}
-        <section
-          ref={winBackRef}
-          id="pillar-win-back"
-          aria-label="Pillar 4: Recipe Improved Win-Back Campaign Launcher"
-          className="rounded-3xl border border-slate-800 bg-slate-900/60 p-6 space-y-6"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">
-                Pillar 4 · Turn 3★ Critics Into 5★ Regulars
-              </span>
-              <h2 className="font-editorial text-xl font-bold text-white sm:text-2xl">
-                &ldquo;Recipe Improved&rdquo; Win-Back Campaign Launcher &
-                Attribution
+          {/* Compact Read-Only Menu Health & Diner Reviews */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-slate-300">
+                My Menu Health — Read-Only ({venueDishes.length} Dishes)
               </h2>
+              <span className="text-[11px] text-slate-400">
+                Tap any dish to read diner feedback
+              </span>
+            </div>
+
+            <div className="divide-y divide-slate-800 rounded-2xl border border-slate-800 bg-slate-900/80 overflow-hidden">
+              {venueDishes.map((dish) => {
+                const paradox = computeParadoxMetrics(
+                  dish.dishRating,
+                  venue.venueRating
+                );
+                const dishReviews = db.dishReviews.filter(
+                  (r) => r.menuItemId === dish.id
+                );
+                const expanded = expandedMenuDishId === dish.id;
+
+                return (
+                  <div key={dish.id} className="p-3.5 sm:p-4">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedMenuDishId((curr) =>
+                          curr === dish.id ? null : dish.id
+                        )
+                      }
+                      className="flex w-full items-center justify-between gap-3 text-left cursor-pointer"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-sm font-bold text-white">
+                            {dish.name}
+                          </span>
+                          <ParadoxBadge paradox={paradox} size="sm" />
+                          {dish.recipeUpdatedAt && (
+                            <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300 border border-emerald-500/30">
+                              ● Chef Updated
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400 tabular-nums">
+                          <span>{formatAud(dish.basePriceAud)}</span>
+                          <span>·</span>
+                          <span>Taste {dish.tasteAvg.toFixed(1)}</span>
+                          <span>·</span>
+                          <span>Portion {dish.portionAvg.toFixed(1)}</span>
+                          <span>·</span>
+                          <span>Value {dish.valueAvg.toFixed(1)}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                        <div className="text-right">
+                          <div className="inline-flex items-center gap-1 text-sm font-extrabold text-white">
+                            <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                            {dish.dishRating.toFixed(1)}
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            {dish.reviewCount} rev
+                          </div>
+                        </div>
+                        {expanded ? (
+                          <ChevronUp className="h-4 w-4 text-slate-400" />
+                        ) : (
+                          <ChevronDown className="h-4 w-4 text-slate-400" />
+                        )}
+                      </div>
+                    </button>
+
+                    {expanded && (
+                      <div className="mt-3 space-y-2 border-t border-slate-800 pt-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-bold uppercase text-slate-400">
+                            Recent Diner Feedback ({dishReviews.length})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRivalDishId(dish.id);
+                              onSelectTab("rivals");
+                            }}
+                            className="text-xs font-bold text-emerald-400 hover:underline cursor-pointer"
+                          >
+                            Compare 5km Rivals →
+                          </button>
+                        </div>
+
+                        {dishReviews.slice(0, 4).map((rev) => (
+                          <div
+                            key={rev.id}
+                            className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-xs space-y-1"
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="font-bold text-slate-200">
+                                {rev.reviewerName}{" "}
+                                <span className="font-normal text-slate-500">
+                                  ({rev.orderedVia})
+                                </span>
+                              </span>
+                              <span className="font-extrabold text-amber-300 tabular-nums">
+                                {rev.rating}.0★
+                              </span>
+                            </div>
+                            <p className="text-slate-300">{rev.comment}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* =====================================================================
+          TAB 2: 5KM RIVALS (Read-Only Haversine Dish Benchmark)
+         ===================================================================== */}
+      {activeTab === "rivals" && activeRivalDish && rivalBenchmark && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 space-y-3">
+            <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-emerald-400">
+              <Compass className="h-4 w-4" />
+              <span>5.0 km Haversine Competitor Benchmark (Read-Only)</span>
+            </div>
+
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+              {venueDishes.map((dish) => {
+                const active = dish.id === activeRivalDish.id;
+                return (
+                  <button
+                    key={dish.id}
+                    type="button"
+                    onClick={() => setRivalDishId(dish.id)}
+                    className={`shrink-0 min-h-10 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer tabular-nums ${
+                      active
+                        ? "border-emerald-400 bg-emerald-500 text-slate-950"
+                        : "border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500"
+                    }`}
+                  >
+                    {dish.canonicalDishName} ({dish.dishRating.toFixed(1)}★)
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5 rounded-xl bg-slate-950 p-3 border border-slate-800 text-xs tabular-nums">
+              <div>
+                <div className="text-[10px] uppercase text-slate-400">
+                  Your Local Rank
+                </div>
+                <div className="mt-0.5 text-base font-extrabold text-white">
+                  #{rivalBenchmark.targetRank} of {rivalBenchmark.peerCount}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase text-slate-400">
+                  5km Peer Avg ★
+                </div>
+                <div className="mt-0.5 text-base font-extrabold text-amber-300">
+                  {rivalBenchmark.peerAvgDishRating.toFixed(1)}★
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase text-slate-400">
+                  5km Avg Price
+                </div>
+                <div className="mt-0.5 text-base font-extrabold text-slate-200">
+                  {formatAud(rivalBenchmark.peerAvgPriceAud)}
+                </div>
+              </div>
             </div>
           </div>
 
-          <div className="grid gap-6 lg:grid-cols-12">
-            {/* Left 7 cols: Win-Back Launcher Form */}
-            <div className="lg:col-span-7">
-              {defaultWinBackDish && (
-                <WinBackLauncherForm
-                  key={`${activeVenue.id}-${activePresetForVenue?.nonce ?? 0}`}
-                  venue={activeVenue}
-                  ownerToken={ownerToken}
-                  venueDishes={venueDishes}
-                  allDishReviewsCountForDish={(dishId) => {
-                    const lowStarReviews = db.dishReviews.filter(
-                      (r) => r.menuItemId === dishId && r.rating < 4
-                    ).length;
-                    return {
-                      lowStarReviews,
-                      targetedCohort: Math.max(14, lowStarReviews * 9 + 6),
-                    };
-                  }}
-                  initialDishId={
-                    activePresetForVenue?.menuItemId ?? defaultWinBackDish.id
-                  }
-                  initialChangelog={
-                    activePresetForVenue?.changelog ??
-                    defaultAlertForWinBackDish?.recommendedFix ??
-                    defaultWinBackDish.recipeUpdateChangelog ??
-                    `Extended ${defaultWinBackDish.name} slow-simmer to 18 hours + live charcoal ghee smoke finish before service.`
-                  }
-                  initialPromoCode={
-                    activePresetForVenue?.promoCode ??
-                    makeSuggestedPromoCode(defaultWinBackDish)
-                  }
-                  onLaunched={(result) =>
-                    onDatabaseUpdated(
-                      (prev) => {
-                        const prior = prev.winBackCampaigns.map((c) =>
-                          c.menuItemId === result.updatedMenuItem.id &&
-                          c.status === "active"
-                            ? { ...c, status: "completed" as const }
-                            : c
-                        );
-                        return {
-                          ...prev,
-                          menuItems: prev.menuItems.map((m) =>
-                            m.id === result.updatedMenuItem.id
-                              ? result.updatedMenuItem
-                              : m
-                          ),
-                          diagnosticAlerts: result.diagnosticAlerts,
-                          winBackCampaigns: [result.campaign, ...prior],
-                          lastUpdatedAt: new Date().toISOString(),
-                        };
-                      },
-                      `Launched Win-Back ${result.campaign.promoCode} on ${result.updatedMenuItem.name}!`
-                    )
-                  }
-                  onPreviewDishInDinerView={(dish) =>
-                    onPreviewInDinerView(activeVenue, dish)
-                  }
-                />
-              )}
+          {/* Leaderboard Cards */}
+          <div className="space-y-2.5">
+            {rivalBenchmark.peers.map((peer) => {
+              const isOwn = peer.restaurant.id === venue.id;
+              return (
+                <article
+                  key={peer.menuItem.id}
+                  className={`rounded-2xl border p-4 space-y-2 tabular-nums ${
+                    isOwn
+                      ? "border-emerald-500/60 bg-emerald-950/30"
+                      : "border-slate-800 bg-slate-900/80"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[11px] font-extrabold ${
+                            peer.rankInRadius === 1
+                              ? "bg-amber-400 text-slate-950"
+                              : "bg-slate-800 text-slate-300"
+                          }`}
+                        >
+                          #{peer.rankInRadius}
+                        </span>
+                        <span className="truncate text-sm font-bold text-white">
+                          {peer.menuItem.name}
+                        </span>
+                        {isOwn && (
+                          <span className="rounded-full bg-emerald-500 px-2 py-0.5 text-[10px] font-extrabold text-slate-950">
+                            YOUR VENUE
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-400">
+                        {peer.restaurant.name} · {peer.restaurant.suburb} ·{" "}
+                        {isOwn
+                          ? "0.0 km"
+                          : `${peer.distanceKm.toFixed(1)} km away`}
+                      </p>
+                    </div>
+
+                    <div className="text-right shrink-0">
+                      <div className="inline-flex items-center gap-1 text-base font-extrabold text-white">
+                        <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
+                        {peer.menuItem.dishRating.toFixed(1)}★
+                      </div>
+                      <div className="text-xs font-semibold text-slate-300">
+                        {formatAud(peer.menuItem.basePriceAud)} ·{" "}
+                        {peer.menuItem.reviewCount} rev
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    {peer.menuItem.constructiveTags.length > 0
+                      ? peer.menuItem.constructiveTags.slice(0, 3).map((t) => (
+                          <span
+                            key={t}
+                            className="rounded-md bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-200 border border-rose-500/30"
+                          >
+                            ⚠️ {t}
+                          </span>
+                        ))
+                      : peer.menuItem.topSentimentTags.slice(0, 3).map((t) => (
+                          <span
+                            key={t}
+                            className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-200 border border-emerald-500/30"
+                          >
+                            ✓ {t}
+                          </span>
+                        ))}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          TAB 3: DIRECT (0% Commission Config, 30% Tax ROI Slider & Live Orders)
+         ===================================================================== */}
+      {activeTab === "direct" && (
+        <div className="space-y-5">
+          <DirectConfigForm
+            key={`${venue.id}-${venue.directOrderAvailable}-${venue.directDeliveryFlatFeeAud}`}
+            venue={venue}
+            onSaved={(result) => {
+              onDatabaseUpdated(
+                (prev) => ({
+                  ...prev,
+                  restaurants: prev.restaurants.map((r) =>
+                    r.id === result.updatedRestaurant.id
+                      ? result.updatedRestaurant
+                      : r
+                  ),
+                  partnerListings: result.partnerListings,
+                  lastUpdatedAt: new Date().toISOString(),
+                }),
+                result.updatedRestaurant.directOrderAvailable
+                  ? `Enabled 0% Direct Ordering for ${venue.name}!`
+                  : `Paused Direct Ordering for ${venue.name}.`
+              );
+            }}
+          />
+
+          {/* Interactive 30% Aggregator Commission Tax ROI Slider */}
+          <section className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 sm:p-5 space-y-3 tabular-nums">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-amber-400">
+                <Sliders className="h-3.5 w-3.5" />
+                <span>30% Delivery App Tax Recovery Estimator</span>
+              </div>
+              <span className="text-xs font-bold text-slate-300">
+                {monthlyAppOrdersSlider} app orders/mo
+              </span>
             </div>
 
-            {/* Right 5 cols: Active Win-Back Attribution Tracker */}
-            <div className="lg:col-span-5 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-400">
-                    Attribution & Redemption Feed
-                  </span>
-                  <h4 className="text-base font-bold text-white">
-                    Active Win-Back Campaigns ({displayedCampaigns.length})
-                  </h4>
+            <input
+              type="range"
+              min={80}
+              max={900}
+              step={20}
+              value={monthlyAppOrdersSlider}
+              onChange={(e) =>
+                setMonthlyAppOrdersSlider(Number(e.target.value))
+              }
+              aria-label="Monthly delivery app orders"
+              className="w-full accent-emerald-400 cursor-pointer"
+            />
+
+            <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-950 p-3.5 border border-slate-800 text-xs">
+              <div>
+                <div className="text-[10px] uppercase text-slate-400">
+                  35% Shifted to 0% Direct
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowAllNetworkCampaigns((v) => !v)}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:text-white cursor-pointer"
-                >
-                  {showAllNetworkCampaigns
-                    ? "Showing: All Managed Venues"
-                    : "Showing: Current Venue Only"}
-                </button>
+                <div className="mt-0.5 text-base font-extrabold text-emerald-400">
+                  +{formatAud(monthlyCommissionSavedAud)}/mo
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  ({shiftedDirectOrders} orders × $48 × 30% saved)
+                </div>
               </div>
+              <div>
+                <div className="text-[10px] uppercase text-slate-400">
+                  Net Margin After $199 Pro
+                </div>
+                <div className="mt-0.5 text-base font-extrabold text-white">
+                  +{formatAud(Math.max(0, netMonthlyGainAfterProAud * 12))}/yr
+                </div>
+                <div className="text-[11px] text-emerald-300">
+                  <TrendingUp className="inline h-3 w-3 mr-0.5" />
+                  100% kitchen margin kept
+                </div>
+              </div>
+            </div>
+          </section>
 
-              <div className="space-y-3">
-                {displayedCampaigns.map((camp) => {
-                  const campVenue = restaurantMap.get(camp.restaurantId);
-                  const campDish = menuItemMap.get(camp.menuItemId);
-                  const conversionPct =
-                    camp.targetedReviewerCount > 0
-                      ? Math.round(
-                          (camp.redemptionsCount / camp.targetedReviewerCount) *
-                            100
-                        )
-                      : 0;
+          {/* Live Scoped Direct Orders Feed */}
+          <section className="space-y-3">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-slate-300">
+              Incoming Direct Orders for {venue.name} ({venueOrders.length})
+            </h2>
 
-                  return (
-                    <div
-                      key={camp.id}
-                      className="rounded-xl border border-slate-800 bg-slate-950/90 p-3.5 space-y-2 text-xs tabular-nums"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-400/20 px-2 py-0.5 font-mono text-[11px] font-extrabold text-amber-300 border border-amber-400/40">
-                          <Tag className="h-3 w-3" />
-                          {camp.promoCode} ·{" "}
-                          {camp.voucherType === "fixed_aud"
-                            ? `${formatAud(camp.voucherValue)} OFF`
-                            : `${camp.voucherValue}% OFF`}
+            {venueOrders.length > 0 ? (
+              <div className="space-y-2.5">
+                {venueOrders.map((ord) => (
+                  <article
+                    key={ord.id}
+                    className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 flex flex-wrap items-center justify-between gap-3 tabular-nums"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-extrabold text-emerald-300">
+                          #{ord.id}
                         </span>
+                        <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-200">
+                          {ord.fulfillmentType}
+                        </span>
+                        <span className="text-xs font-bold text-white">
+                          {ord.customerName}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-400 truncate">
+                        {ord.items
+                          .map((i) => `${i.quantity}× ${i.name}`)
+                          .join(", ")}
+                      </p>
+                    </div>
 
+                    <div className="text-right shrink-0">
+                      <div className="text-sm font-extrabold text-white">
+                        {formatAud(ord.totalAud)}
+                      </div>
+                      <div className="text-[11px] text-emerald-400">
+                        <HeartHandshake className="inline h-3 w-3 mr-0.5" />
+                        Saved diner {formatAud(ord.savedVsAggregatorAud)}
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 text-xs text-slate-400">
+                No direct orders recorded yet for {venue.name}. Enable Direct
+                Ordering above so diners can place 0% commission orders!
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* =====================================================================
+          TAB 4: WIN-BACK (3-Step Launcher & Active Venue Campaigns)
+         ===================================================================== */}
+      {activeTab === "winback" && (
+        <div className="space-y-5">
+          <WinBackLauncherForm
+            key={`${venue.id}-${winBackFormNonce}`}
+            venue={venue}
+            venueDishes={venueDishes}
+            db={db}
+            initialDishId={winBackPreselectedDishId}
+            onLaunched={(result) => {
+              onDatabaseUpdated((prev) => {
+                const prior = prev.winBackCampaigns.map((c) =>
+                  c.menuItemId === result.updatedMenuItem.id &&
+                  c.status === "active"
+                    ? { ...c, status: "completed" as const }
+                    : c
+                );
+                return {
+                  ...prev,
+                  menuItems: prev.menuItems.map((m) =>
+                    m.id === result.updatedMenuItem.id
+                      ? result.updatedMenuItem
+                      : m
+                  ),
+                  diagnosticAlerts: result.diagnosticAlerts,
+                  winBackCampaigns: [result.campaign, ...prior],
+                  lastUpdatedAt: new Date().toISOString(),
+                };
+              }, `Launched Win-Back ${result.campaign.promoCode} on ${result.updatedMenuItem.name}!`);
+            }}
+          />
+
+          <section className="space-y-3">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-slate-300">
+              Your Win-Back Campaigns ({venueCampaigns.length})
+            </h2>
+
+            {venueCampaigns.length > 0 ? (
+              <div className="space-y-2.5">
+                {venueCampaigns.map((camp) => (
+                  <article
+                    key={camp.id}
+                    className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 space-y-2 tabular-nums"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${
                             camp.status === "active"
-                              ? "bg-emerald-500/20 text-emerald-300"
-                              : "bg-slate-800 text-slate-400"
+                              ? "bg-emerald-500 text-slate-950"
+                              : "bg-slate-800 text-slate-300"
                           }`}
                         >
                           {camp.status}
                         </span>
-                      </div>
-
-                      <div className="font-bold text-white leading-snug">
-                        {camp.title}
-                      </div>
-
-                      <div className="text-[11px] text-slate-400">
-                        {campVenue?.name} ({campVenue?.suburb}) ·{" "}
-                        <strong className="text-slate-200">
-                          {campDish?.name}
-                        </strong>
-                      </div>
-
-                      <p className="text-[11px] text-slate-300 line-clamp-2">
-                        &ldquo;{camp.chefNote}&rdquo;
-                      </p>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/90 pt-2 text-[11px]">
-                        <span className="inline-flex items-center gap-1 text-slate-300">
-                          <Users className="h-3.5 w-3.5 text-sky-400" />
-                          {camp.targetedReviewerCount} invited ·{" "}
-                          <strong className="text-emerald-400">
-                            {camp.redemptionsCount} redeemed ({conversionPct}%)
-                          </strong>
+                        <span className="font-mono text-xs font-extrabold text-amber-300">
+                          <Tag className="inline h-3 w-3 mr-1" />
+                          {camp.promoCode}
                         </span>
-
-                        {campVenue && campDish && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onPreviewInDinerView(campVenue, campDish)
-                            }
-                            className="inline-flex items-center gap-1 font-bold text-amber-300 hover:underline cursor-pointer"
-                          >
-                            <span>View Diner Badge</span>
-                            <ArrowUpRight className="h-3 w-3" />
-                          </button>
-                        )}
                       </div>
+                      <span className="text-xs font-bold text-slate-300">
+                        {camp.voucherType === "fixed_aud"
+                          ? `${formatAud(camp.voucherValue)} OFF`
+                          : `${camp.voucherValue}% OFF`}{" "}
+                        · {camp.targetedReviewerCount} invited
+                      </span>
                     </div>
-                  );
-                })}
+                    <h3 className="text-sm font-bold text-white">
+                      {camp.title}
+                    </h3>
+                    <p className="text-xs text-slate-400">{camp.chefNote}</p>
+                  </article>
+                ))}
               </div>
-            </div>
-          </div>
-        </section>
-      </div>
-    </div>
+            ) : (
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 text-xs text-slate-400 flex items-center gap-2">
+                <Megaphone className="h-4 w-4 text-amber-300 shrink-0" />
+                <span>
+                  No win-back campaigns launched yet for {venue.name}.
+                </span>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+    </main>
   );
 }
+
+export { AlertTriangle, CheckCircle2, Sparkles };

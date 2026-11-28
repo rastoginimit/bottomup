@@ -37,6 +37,7 @@ interface VenueMenuDrawerProps {
   onUpdateCartQty: (menuItemId: string, nextQty: number) => void;
   onClose: () => void;
   onInspectDish: (item: MenuItem) => void;
+  onOpenQuickRate: (item: MenuItem, restaurant: Restaurant) => void;
 }
 
 const CONSTRUCTIVE_SET = new Set<string>(CONSTRUCTIVE_SENTIMENT_TAGS);
@@ -50,6 +51,7 @@ export function VenueMenuDrawer({
   onUpdateCartQty,
   onClose,
   onInspectDish,
+  onOpenQuickRate,
 }: VenueMenuDrawerProps) {
   const [categoryState, setCategoryState] = useState<{
     venueId: string | undefined;
@@ -410,22 +412,31 @@ export function VenueMenuDrawer({
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => onInspectDish(item)}
-                        className="inline-flex items-center gap-1 rounded-xl bg-stone-900 px-3 py-2 text-xs font-semibold text-white hover:bg-orange-800 transition-colors cursor-pointer"
+                        onClick={() => onOpenQuickRate(item, restaurant)}
+                        className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-stone-200 bg-[#FAF8F5] px-2.5 py-2 text-xs font-bold text-stone-800 hover:border-amber-300 hover:bg-amber-50/80 transition-colors cursor-pointer"
                       >
-                        <MessageSquarePlus className="h-3.5 w-3.5 text-amber-300" />
-                        <span>Inspect</span>
+                        <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
+                        <span>Rate</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onInspectDish(item)}
+                        className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 transition-colors cursor-pointer"
+                      >
+                        <MessageSquarePlus className="h-3.5 w-3.5 text-stone-500" />
+                        <span>Compare</span>
                       </button>
 
                       {cartQty > 0 ? (
-                        <div className="inline-flex items-center rounded-xl border-2 border-emerald-700 bg-emerald-50 px-1 py-0.5 tabular-nums">
+                        <div className="inline-flex min-h-10 items-center rounded-xl border-2 border-emerald-700 bg-emerald-50 px-1 py-0.5 tabular-nums">
                           <button
                             type="button"
                             onClick={() =>
                               onUpdateCartQty(item.id, cartQty - 1)
                             }
                             aria-label={`Decrease ${item.name} quantity`}
-                            className="p-1 text-emerald-900 hover:bg-emerald-200/70 rounded cursor-pointer"
+                            className="p-1.5 text-emerald-900 hover:bg-emerald-200/70 rounded cursor-pointer"
                           >
                             <Minus className="h-3.5 w-3.5" />
                           </button>
@@ -438,7 +449,7 @@ export function VenueMenuDrawer({
                               onUpdateCartQty(item.id, cartQty + 1)
                             }
                             aria-label={`Increase ${item.name} quantity`}
-                            className="p-1 text-emerald-900 hover:bg-emerald-200/70 rounded cursor-pointer"
+                            className="p-1.5 text-emerald-900 hover:bg-emerald-200/70 rounded cursor-pointer"
                           >
                             <Plus className="h-3.5 w-3.5" />
                           </button>
@@ -447,10 +458,10 @@ export function VenueMenuDrawer({
                         <button
                           type="button"
                           onClick={() => onUpdateCartQty(item.id, 1)}
-                          className="inline-flex items-center gap-1 rounded-xl border border-orange-300 bg-orange-50 px-2.5 py-2 text-xs font-bold text-orange-950 hover:bg-orange-100 transition-colors cursor-pointer"
+                          className="inline-flex min-h-10 items-center gap-1 rounded-xl bg-stone-900 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800 transition-colors cursor-pointer"
                         >
-                          <ShoppingBag className="h-3.5 w-3.5 text-orange-700" />
-                          <span>+ Cart</span>
+                          <ShoppingBag className="h-3.5 w-3.5 text-amber-300" />
+                          <span>+ Add</span>
                         </button>
                       )}
                     </div>

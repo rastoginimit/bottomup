@@ -4,7 +4,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   Bike,
-  CheckCircle2,
   ChefHat,
   ClipboardCheck,
   Compass,
@@ -17,7 +16,6 @@ import {
   MapPin,
   Minus,
   Plus,
-  Search,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
@@ -37,15 +35,10 @@ import {
 } from "@/lib/domain-math";
 import { toSafeExternalHttpsUrl } from "@/lib/url-safety";
 import {
-  CityFilter,
-  CONSTRUCTIVE_SENTIMENT_TAGS,
-  CreateReviewResult,
   DishReview,
   FulfillmentMode,
   MenuItem,
-  OrderChannel,
   PartnerListing,
-  POSITIVE_SENTIMENT_TAGS,
   RecipeVideo,
   Restaurant,
   WinBackCampaign,
@@ -60,8 +53,6 @@ interface DishDetailReviewDrawerProps {
   item: MenuItem | null;
   initialTab?: DishDrawerTab;
   openNonce?: number;
-  selectedCity: CityFilter;
-  allowDishPicker?: boolean;
   returnVenue: Restaurant | null;
   onBackToVenue: () => void;
   allMenuItems: MenuItem[];
@@ -82,367 +73,16 @@ interface DishDetailReviewDrawerProps {
   ) => void;
   onSelectDish: (item: MenuItem) => void;
   onInspectVenue: (restaurant: Restaurant) => void;
-  onReviewSubmitted: (result: CreateReviewResult) => void;
+  onOpenQuickRate: (item: MenuItem, restaurant: Restaurant) => void;
   onRecipeUpvoted: (updatedRecipe: RecipeVideo) => void;
   onOpenSubmitRecipe: (canonicalDishSlug: string) => void;
   onClose: () => void;
-}
-
-const ORDER_CHANNEL_OPTIONS: OrderChannel[] = [
-  "Dine-In",
-  "BottomUp Direct",
-  "Direct Pickup",
-  "UberEats",
-  "DoorDash",
-  "Menulog",
-];
-
-function InteractiveStarRow({
-  label,
-  value,
-  onChange,
-  large = false,
-}: {
-  label: string;
-  value: number;
-  onChange: (next: number) => void;
-  large?: boolean;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-2">
-      <span
-        className={
-          large
-            ? "text-sm font-bold text-stone-900"
-            : "text-xs font-medium text-stone-700"
-        }
-      >
-        {label}
-      </span>
-      <div className="inline-flex items-center gap-1">
-        {[1, 2, 3, 4, 5].map((star) => {
-          const active = star <= value;
-          return (
-            <button
-              key={star}
-              type="button"
-              onClick={() => onChange(star)}
-              aria-label={`${label}: ${star} out of 5 stars`}
-              className="p-0.5 rounded-md hover:scale-110 transition-transform cursor-pointer"
-            >
-              <Star
-                className={`${large ? "h-6 w-6" : "h-4 w-4"} ${
-                  active
-                    ? "fill-amber-500 text-amber-500"
-                    : "fill-stone-200 text-stone-300"
-                }`}
-              />
-            </button>
-          );
-        })}
-        <span className="ml-1 w-6 text-right text-xs font-bold text-stone-900 tabular-nums">
-          {value}.0
-        </span>
-      </div>
-    </div>
-  );
-}
-
-/**
- * Keyed by `item.id` so switching dishes via 5km Peer Benchmark or Quick Picker
- * cleanly resets all scores, tags (`[]` by default), and tasting notes!
- */
-function DishReviewComposer({
-  item,
-  restaurant,
-  onReviewSubmitted,
-}: {
-  item: MenuItem;
-  restaurant: Restaurant;
-  onReviewSubmitted: (result: CreateReviewResult) => void;
-}) {
-  const [rating, setRating] = useState(5);
-  const [tasteScore, setTasteScore] = useState(5);
-  const [portionScore, setPortionScore] = useState(5);
-  const [valueScore, setValueScore] = useState(5);
-  const [spiceAccuracyScore, setSpiceAccuracyScore] = useState(5);
-  const [selectedTags, setSelectedTags] = useState<string[]>([]);
-  const [orderedVia, setOrderedVia] = useState<OrderChannel>("Dine-In");
-  const [reviewerName, setReviewerName] = useState("");
-  const [comment, setComment] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [impactBanner, setImpactBanner] = useState<CreateReviewResult | null>(
-    null
-  );
-
-  const toggleTag = (tag: string) => {
-    setSelectedTags((prev) =>
-      prev.includes(tag)
-        ? prev.filter((t) => t !== tag)
-        : prev.length < 4
-        ? [...prev, tag]
-        : prev
-    );
-  };
-
-  const handleOverallStarChange = (next: number) => {
-    setRating(next);
-    setTasteScore(next);
-    setPortionScore(next);
-    setValueScore(next);
-    setSpiceAccuracyScore(next);
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMessage(null);
-    setImpactBanner(null);
-    setSubmitting(true);
-
-    try {
-      const response = await fetch("/api/reviews", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          menuItemId: item.id,
-          reviewerName: reviewerName.trim() || "Sydney/Melb Foodie",
-          rating,
-          tasteScore,
-          portionScore,
-          valueScore,
-          spiceAccuracyScore,
-          selectedTags,
-          comment,
-          orderedVia,
-        }),
-      });
-
-      const payload = await response.json();
-      if (!response.ok || !payload.ok) {
-        throw new Error(payload.error || "Unable to submit review.");
-      }
-
-      const result = payload.result as CreateReviewResult;
-      setImpactBanner(result);
-      setComment("");
-      setSelectedTags([]);
-      onReviewSubmitted(result);
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : "Failed to submit review."
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <div className="space-y-4">
-      {impactBanner && (
-        <div
-          role="status"
-          className="rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-950 shadow-xs"
-        >
-          <div className="flex items-start gap-2.5">
-            <Sparkles className="h-5 w-5 text-emerald-700 shrink-0 mt-0.5" />
-            <div>
-              <h4 className="text-sm font-bold">
-                Dish Score Updated Live & Persisted!
-              </h4>
-              <p className="mt-1 text-xs leading-relaxed tabular-nums">
-                Your review updated <strong>{item.name}</strong> from{" "}
-                <strong>{impactBanner.previousDishRating.toFixed(1)}★</strong> →{" "}
-                <strong>{impactBanner.newDishRating.toFixed(1)}★</strong> (
-                {impactBanner.ratingShiftDelta >= 0 ? "+" : ""}
-                {impactBanner.ratingShiftDelta.toFixed(1)}★ shift across{" "}
-                {impactBanner.newReviewCount} verified dish reviews).
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <form
-        onSubmit={handleSubmit}
-        className="rounded-2xl border border-stone-300 bg-white p-5 shadow-xs space-y-4"
-      >
-        <div className="flex items-center justify-between">
-          <h3 className="font-editorial text-lg font-bold text-stone-900">
-            Rate This Dish
-          </h3>
-          <span className="text-[11px] text-stone-500">
-            Updates live dish ranking immediately
-          </span>
-        </div>
-
-        <div className="rounded-xl bg-[#FAF8F5] p-3.5 space-y-2.5 border border-stone-200">
-          <InteractiveStarRow
-            label="Overall Dish Rating"
-            value={rating}
-            onChange={handleOverallStarChange}
-            large
-          />
-          <div className="border-t border-stone-200 pt-2.5 grid gap-2 sm:grid-cols-2">
-            <InteractiveStarRow
-              label="Taste"
-              value={tasteScore}
-              onChange={setTasteScore}
-            />
-            <InteractiveStarRow
-              label="Portion"
-              value={portionScore}
-              onChange={setPortionScore}
-            />
-            <InteractiveStarRow
-              label="Value ($AUD)"
-              value={valueScore}
-              onChange={setValueScore}
-            />
-            <InteractiveStarRow
-              label="Spice Accuracy"
-              value={spiceAccuracyScore}
-              onChange={setSpiceAccuracyScore}
-            />
-          </div>
-        </div>
-
-        {/* Culinary Sentiment Tag Chips */}
-        <div>
-          <span className="block text-xs font-bold text-stone-700 mb-2">
-            Optional Culinary Tasting Tags (pick up to 4)
-          </span>
-          <div className="flex flex-wrap gap-1.5">
-            {POSITIVE_SENTIMENT_TAGS.map((tag) => {
-              const selected = selectedTags.includes(tag);
-              return (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => toggleTag(tag)}
-                  aria-pressed={selected}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
-                    selected
-                      ? "bg-emerald-700 text-white"
-                      : "bg-emerald-50 text-emerald-900 border border-emerald-200 hover:bg-emerald-100"
-                  }`}
-                >
-                  + {tag}
-                </button>
-              );
-            })}
-            {CONSTRUCTIVE_SENTIMENT_TAGS.map((tag) => {
-              const selected = selectedTags.includes(tag);
-              return (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => toggleTag(tag)}
-                  aria-pressed={selected}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
-                    selected
-                      ? "bg-rose-700 text-white"
-                      : "bg-rose-50 text-rose-900 border border-rose-200 hover:bg-rose-100"
-                  }`}
-                >
-                  ! {tag}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Ordered Via & Name */}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label
-              htmlFor="reviewer-name-input"
-              className="block text-xs font-bold text-stone-700 mb-1"
-            >
-              Your Name
-            </label>
-            <input
-              id="reviewer-name-input"
-              type="text"
-              value={reviewerName}
-              onChange={(e) => setReviewerName(e.target.value)}
-              placeholder="e.g. Maya Patel"
-              className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs text-stone-900 placeholder:text-stone-400 focus:outline-2 focus:outline-orange-700"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="ordered-via-select"
-              className="block text-xs font-bold text-stone-700 mb-1"
-            >
-              Ordered Via
-            </label>
-            <select
-              id="ordered-via-select"
-              value={orderedVia}
-              onChange={(e) => setOrderedVia(e.target.value as OrderChannel)}
-              className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-900 focus:outline-2 focus:outline-orange-700"
-            >
-              {ORDER_CHANNEL_OPTIONS.map((ch) => (
-                <option key={ch} value={ch}>
-                  {ch}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Tasting Comment */}
-        <div>
-          <label
-            htmlFor="review-comment-textarea"
-            className="block text-xs font-bold text-stone-700 mb-1"
-          >
-            Dish Tasting Note
-          </label>
-          <textarea
-            id="review-comment-textarea"
-            rows={3}
-            required
-            value={comment}
-            onChange={(e) => setComment(e.target.value)}
-            placeholder={`How was the ${item.name} at ${restaurant.name}? Was the flavour, smoke, crunch, or portion worth ${formatAud(
-              item.basePriceAud
-            )}?`}
-            className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs text-stone-900 placeholder:text-stone-400 focus:outline-2 focus:outline-orange-700"
-          />
-        </div>
-
-        {errorMessage && (
-          <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800 border border-rose-200">
-            {errorMessage}
-          </p>
-        )}
-
-        <button
-          type="submit"
-          disabled={submitting}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-orange-700 px-4 py-3 text-xs font-bold text-white shadow-xs hover:bg-orange-800 disabled:opacity-50 transition-colors cursor-pointer"
-        >
-          <CheckCircle2 className="h-4 w-4" />
-          <span>
-            {submitting
-              ? "Saving Dish Review…"
-              : `Publish ${rating}★ Dish Review`}
-          </span>
-        </button>
-      </form>
-    </div>
-  );
 }
 
 export function DishDetailReviewDrawer({
   item,
   initialTab = "order",
   openNonce = 0,
-  selectedCity,
-  allowDishPicker = false,
   returnVenue,
   onBackToVenue,
   allMenuItems,
@@ -459,12 +99,11 @@ export function DishDetailReviewDrawer({
   onAddQtyToCart,
   onSelectDish,
   onInspectVenue,
-  onReviewSubmitted,
+  onOpenQuickRate,
   onRecipeUpvoted,
   onOpenSubmitRecipe,
   onClose,
 }: DishDetailReviewDrawerProps) {
-  const [pickerSearch, setPickerSearch] = useState("");
   const [copiedPromoItemId, setCopiedPromoItemId] = useState<string | null>(
     null
   );
@@ -513,23 +152,6 @@ export function DishDetailReviewDrawer({
   }, [item, onClose]);
 
   const restaurant = item ? restaurantMap.get(item.restaurantId) ?? null : null;
-
-  const scopedPickerItems = useMemo(() => {
-    const q = pickerSearch.trim().toLowerCase();
-    return allMenuItems.filter((m) => {
-      const v = restaurantMap.get(m.restaurantId);
-      if (!v) return false;
-      if (selectedCity !== "All Australia" && v.city !== selectedCity) {
-        return false;
-      }
-      if (q.length > 0) {
-        const hay =
-          `${m.name} ${m.canonicalDishName} ${v.name} ${v.suburb}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [allMenuItems, restaurantMap, selectedCity, pickerSearch]);
 
   const itemReviews = useMemo(() => {
     if (!item) return [];
@@ -669,68 +291,29 @@ export function DishDetailReviewDrawer({
 
         {/* Summary Header */}
         <div className="px-5 pt-5 pb-3 sm:px-7 space-y-4 bg-[#FAF8F5]">
-          {returnVenue && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {returnVenue ? (
+              <button
+                type="button"
+                onClick={onBackToVenue}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-bold text-stone-800 hover:bg-stone-100 transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5 text-orange-700" />
+                <span>← Back to {returnVenue.name} Menu</span>
+              </button>
+            ) : (
+              <span />
+            )}
+
             <button
               type="button"
-              onClick={onBackToVenue}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-bold text-stone-800 hover:bg-stone-100 transition-colors cursor-pointer"
+              onClick={() => onOpenQuickRate(item, restaurant)}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-stone-900 px-3.5 py-1.5 text-xs font-extrabold text-white shadow-2xs hover:bg-orange-800 transition-colors cursor-pointer"
             >
-              <ArrowLeft className="h-3.5 w-3.5 text-orange-700" />
-              <span>← Back to {returnVenue.name} Menu</span>
+              <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+              <span>★ Rate This Dish</span>
             </button>
-          )}
-
-          {allowDishPicker && (
-            <div className="rounded-2xl border border-orange-200 bg-orange-50/70 p-3.5 space-y-2">
-              <label
-                htmlFor="quick-dish-selector"
-                className="block text-xs font-bold uppercase tracking-wider text-orange-900"
-              >
-                Select Dish in {selectedCity} ({scopedPickerItems.length})
-              </label>
-
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
-                <input
-                  type="search"
-                  value={pickerSearch}
-                  onChange={(e) => setPickerSearch(e.target.value)}
-                  placeholder="Quick filter dish or venue name…"
-                  aria-label="Filter dishes in selector"
-                  className="w-full rounded-xl border border-orange-200 bg-white py-1.5 pl-8 pr-3 text-xs text-stone-900 placeholder:text-stone-400 focus:outline-2 focus:outline-orange-700"
-                />
-              </div>
-
-              <select
-                id="quick-dish-selector"
-                value={
-                  scopedPickerItems.some((m) => m.id === item.id)
-                    ? item.id
-                    : scopedPickerItems[0]?.id ?? item.id
-                }
-                onChange={(e) => {
-                  const chosen = allMenuItems.find(
-                    (m) => m.id === e.target.value
-                  );
-                  if (chosen) onSelectDish(chosen);
-                }}
-                className="w-full rounded-xl border border-orange-300 bg-white px-3 py-2 text-xs font-semibold text-stone-900 focus:outline-2 focus:outline-orange-700"
-              >
-                {(scopedPickerItems.length > 0
-                  ? scopedPickerItems
-                  : [item]
-                ).map((m) => {
-                  const v = restaurantMap.get(m.restaurantId);
-                  return (
-                    <option key={m.id} value={m.id}>
-                      {m.name} — {v?.name} ({v?.suburb}) ·{" "}
-                      {m.dishRating.toFixed(1)}★
-                    </option>
-                  );
-                })}
-              </select>
-            </div>
-          )}
+          </div>
 
           <div>
             <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-orange-800">
@@ -1422,13 +1005,25 @@ export function DishDetailReviewDrawer({
                 ))}
               </div>
 
-              {/* Keyed Frictionless Structured Review Composer */}
-              <DishReviewComposer
-                key={item.id}
-                item={item}
-                restaurant={restaurant}
-                onReviewSubmitted={onReviewSubmitted}
-              />
+              {/* Contextual Quick-Rate Callout */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-2xs">
+                <div>
+                  <h3 className="text-sm font-bold text-stone-900">
+                    Tasted {item.name} at {restaurant.name}?
+                  </h3>
+                  <p className="text-xs text-stone-500">
+                    Share your dish rating to update the live 5km leaderboard.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenQuickRate(item, restaurant)}
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-orange-700 px-4 py-2 text-xs font-extrabold text-white hover:bg-orange-800 transition-colors cursor-pointer"
+                >
+                  <Star className="h-3.5 w-3.5 fill-amber-300 text-amber-300" />
+                  <span>★ Rate Dish</span>
+                </button>
+              </div>
 
               {/* Existing Diner Reviews Feed */}
               <section aria-label="Diner dish reviews" className="space-y-3">

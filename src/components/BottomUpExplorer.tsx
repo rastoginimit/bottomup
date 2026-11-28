@@ -9,22 +9,36 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import {
-  ArrowRight,
-  ArrowUpDown,
-  Award,
   CheckCircle2,
+  Compass,
   Film,
-  FilterX,
+  LayoutGrid,
+  Megaphone,
   Plus,
   Search,
-  ShieldAlert,
   ShoppingBag,
-  Sparkles,
+  SlidersHorizontal,
   Store,
+  User,
   Utensils,
   X,
-  Zap,
 } from "lucide-react";
+import { AuthBottomSheet } from "@/components/AuthBottomSheet";
+import { B2BOwnerPortal } from "@/components/B2BOwnerPortal";
+import { DishCard } from "@/components/DishCard";
+import {
+  DishDetailReviewDrawer,
+  DishDrawerTab,
+} from "@/components/DishDetailReviewDrawer";
+import { DinerNavTab, Navbar, OwnerNavTab } from "@/components/Navbar";
+import { OrderHandoffModal } from "@/components/OrderHandoffModal";
+import { QuickRateSheet } from "@/components/QuickRateSheet";
+import { RecipeVideoCard } from "@/components/RecipeVideoCard";
+import { RestaurantCard } from "@/components/RestaurantCard";
+import { SmartCartDrawer } from "@/components/SmartCartDrawer";
+import { SubmitRecipeModal } from "@/components/SubmitRecipeModal";
+import { BottomSheet } from "@/components/ui/BottomSheet";
+import { VenueMenuDrawer } from "@/components/VenueMenuDrawer";
 import { optimizeSmartCart } from "@/lib/cart-optimizer";
 import { computeParadoxMetrics, formatAud } from "@/lib/domain-math";
 import {
@@ -37,31 +51,18 @@ import {
   FulfillmentMode,
   MenuItem,
   PartnerPlatform,
+  PublicSessionUser,
   RecipeFormatBadge,
   RecipeVideo,
   Restaurant,
   VenuePlatformLeg,
   WinBackCampaign,
 } from "@/types/domain";
-import { Navbar, WorkspaceMode } from "@/components/Navbar";
-import { B2BOwnerPortal } from "@/components/B2BOwnerPortal";
-import { DishCard } from "@/components/DishCard";
-import { RestaurantCard } from "@/components/RestaurantCard";
-import { VenueMenuDrawer } from "@/components/VenueMenuDrawer";
-import {
-  DishDetailReviewDrawer,
-  DishDrawerTab,
-} from "@/components/DishDetailReviewDrawer";
-import { SmartCartDrawer } from "@/components/SmartCartDrawer";
-import { OrderHandoffModal } from "@/components/OrderHandoffModal";
-import { RecipeVideoCard } from "@/components/RecipeVideoCard";
-import { SubmitRecipeModal } from "@/components/SubmitRecipeModal";
 
 interface BottomUpExplorerProps {
   initialData: BottomUpDatabase;
 }
 
-type ViewMode = "dishes" | "restaurants" | "cook";
 type SortOption =
   | "highest-dish"
   | "biggest-gem"
@@ -129,13 +130,15 @@ function getCartServerSnapshot(): string {
   return DEFAULT_CART_JSON;
 }
 
-const QUICK_CRAVING_CHIPS = [
-  { slug: "daal-makhni", label: "🔥 Daal Makhni" },
-  { slug: "butter-chicken", label: "🥘 Butter Chicken" },
-  { slug: "curry-laksa", label: "🍜 Curry Laksa" },
-  { slug: "chicken-parmigiana", label: "🍗 Chicken Parmigiana" },
-  { slug: "birria-tacos", label: "🌮 Birria Tacos" },
-  { slug: "garlic-cheese-naan", label: "🫓 Garlic Cheese Naan" },
+const CRAVING_STRIP_CHIPS = [
+  { key: "all", slug: null, gemsOnly: false, label: "🔥 All" },
+  { key: "gems", slug: null, gemsOnly: true, label: "✨ Gems" },
+  { key: "daal-makhni", slug: "daal-makhni", gemsOnly: false, label: "🍲 Daal Makhni" },
+  { key: "butter-chicken", slug: "butter-chicken", gemsOnly: false, label: "🥘 Butter Chicken" },
+  { key: "curry-laksa", slug: "curry-laksa", gemsOnly: false, label: "🍜 Curry Laksa" },
+  { key: "chicken-parmigiana", slug: "chicken-parmigiana", gemsOnly: false, label: "🍗 Chicken Parmi" },
+  { key: "birria-tacos", slug: "birria-tacos", gemsOnly: false, label: "🌮 Birria Tacos" },
+  { key: "garlic-cheese-naan", slug: "garlic-cheese-naan", gemsOnly: false, label: "🫓 Garlic Naan" },
 ] as const;
 
 const DIETARY_FILTER_PILLS: { tag: DietaryTag; label: string }[] = [
@@ -147,6 +150,10 @@ const DIETARY_FILTER_PILLS: { tag: DietaryTag; label: string }[] = [
 
 export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
   const [db, setDb] = useState<BottomUpDatabase>(initialData);
+  const [sessionUser, setSessionUser] = useState<PublicSessionUser | null>(
+    initialData.sessionUser ?? null
+  );
+  const [cityManuallyOverridden, setCityManuallyOverridden] = useState(false);
 
   const selectedCity = useSyncExternalStore(
     subscribeLocalStorage,
@@ -154,7 +161,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     getCityServerSnapshot
   );
 
-  const setSelectedCity = useCallback((nextCity: CityFilter) => {
+  const writeCityToStorage = useCallback((nextCity: CityFilter) => {
     try {
       window.localStorage.setItem(CITY_STORAGE_KEY, nextCity);
       window.dispatchEvent(new Event(STORAGE_EVENT_NAME));
@@ -162,6 +169,14 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
       // Ignore storage write errors
     }
   }, []);
+
+  const handleManualCitySelect = useCallback(
+    (nextCity: CityFilter) => {
+      setCityManuallyOverridden(true);
+      writeCityToStorage(nextCity);
+    },
+    [writeCityToStorage]
+  );
 
   const rawCartJson = useSyncExternalStore(
     subscribeLocalStorage,
@@ -216,8 +231,9 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     []
   );
 
-  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("diner");
-  const [viewMode, setViewMode] = useState<ViewMode>("dishes");
+  // Navigation & filter state
+  const [dinerTab, setDinerTab] = useState<DinerNavTab>("dishes");
+  const [ownerTab, setOwnerTab] = useState<OwnerNavTab>("overview");
   const [searchQuery, setSearchQuery] = useState("");
   const [activeCravingSlug, setActiveCravingSlug] = useState<string | null>(
     null
@@ -231,7 +247,19 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     "All" | RecipeFormatBadge | "Weeknight"
   >("All");
 
-  // Active modals/drawers + breadcrumb + tab jump state
+  // Sheets, modals & drawers
+  const [isFilterSheetOpen, setIsFilterSheetOpen] = useState(false);
+  const [isAuthSheetOpen, setIsAuthSheetOpen] = useState(false);
+  const [pendingDinerAuthState, setPendingDinerAuthState] = useState<{
+    message: string;
+    onResume: () => void;
+  } | null>(null);
+  const [quickRateTarget, setQuickRateTarget] = useState<{
+    nonce: number;
+    item: MenuItem;
+    restaurant: Restaurant;
+  } | null>(null);
+
   const [inspectedVenueId, setInspectedVenueId] = useState<string | null>(null);
   const [returnVenueId, setReturnVenueId] = useState<string | null>(null);
   const [inspectedDishState, setInspectedDishState] = useState<{
@@ -239,7 +267,6 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     initialTab: DishDrawerTab;
     openNonce: number;
   } | null>(null);
-  const [allowDishPickerInDrawer, setAllowDishPickerInDrawer] = useState(false);
   const [isSmartCartOpen, setIsSmartCartOpen] = useState(false);
   const [handoffState, setHandoffState] = useState<{
     sessionId: number;
@@ -251,16 +278,23 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     defaultSlug: string;
   } | null>(null);
 
-  // Reset Demo feedback
   const [isResetting, setIsResetting] = useState(false);
   const [toastBanner, setToastBanner] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const isOwner = sessionUser?.role === "restaurant_owner";
+
+  const showToast = useCallback((msg: string, durationMs = 4000) => {
+    setToastBanner(msg);
+    setTimeout(() => {
+      setToastBanner((curr) => (curr === msg ? null : curr));
+    }, durationMs);
+  }, []);
 
   // `/` keyboard shortcut to focus search bar in Diner View
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "/" || workspaceMode !== "diner") return;
+      if (e.key !== "/" || isOwner) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -276,11 +310,98 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [workspaceMode]);
+  }, [isOwner]);
+
+  const refreshServerSnapshot = useCallback(async () => {
+    try {
+      const res = await fetch("/api/state", { cache: "no-store" });
+      if (!res.ok) return;
+      const nextSnapshot = (await res.json()) as BottomUpDatabase;
+      setDb(nextSnapshot);
+      if (nextSnapshot.sessionUser !== undefined) {
+        setSessionUser(nextSnapshot.sessionUser ?? null);
+      }
+    } catch {
+      // Keep local client snapshot if offline
+    }
+  }, []);
+
+  const closeAllDinerOverlays = useCallback(() => {
+    setIsFilterSheetOpen(false);
+    setQuickRateTarget(null);
+    setInspectedVenueId(null);
+    setReturnVenueId(null);
+    setInspectedDishState(null);
+    setIsSmartCartOpen(false);
+    setHandoffState(null);
+    setSubmitRecipeState(null);
+  }, []);
+
+  const handleAuthSuccess = useCallback(
+    async (user: PublicSessionUser) => {
+      setSessionUser(user);
+      setIsAuthSheetOpen(false);
+
+      if (user.role === "restaurant_owner") {
+        setPendingDinerAuthState(null);
+        closeAllDinerOverlays();
+        writePersistedCart((prev) => ({ ...prev, items: [] }));
+        setOwnerTab("overview");
+        await refreshServerSnapshot();
+        showToast(`Signed in to ${user.displayName} Owner Portal.`);
+        return;
+      }
+
+      // Diner role transition: sync city to user.homeCity unless manually overridden
+      if (!cityManuallyOverridden) {
+        writeCityToStorage(user.homeCity);
+      }
+
+      await refreshServerSnapshot();
+
+      if (pendingDinerAuthState) {
+        const resumeFn = pendingDinerAuthState.onResume;
+        setPendingDinerAuthState(null);
+        resumeFn();
+      } else {
+        showToast(`Signed in as ${user.displayName} (${user.handle}).`);
+      }
+    },
+    [
+      cityManuallyOverridden,
+      closeAllDinerOverlays,
+      pendingDinerAuthState,
+      refreshServerSnapshot,
+      showToast,
+      writeCityToStorage,
+      writePersistedCart,
+    ]
+  );
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Ignore network errors
+    }
+    setSessionUser(null);
+    setPendingDinerAuthState(null);
+    setIsAuthSheetOpen(false);
+    await refreshServerSnapshot();
+    showToast("Signed out. Returned to public Diner Explorer.");
+  }, [refreshServerSnapshot, showToast]);
 
   const restaurantMap = useMemo(
     () => new Map(db.restaurants.map((r) => [r.id, r])),
     [db.restaurants]
+  );
+
+  const managedRestaurant = useMemo(
+    () =>
+      sessionUser?.managedRestaurantId
+        ? restaurantMap.get(sessionUser.managedRestaurantId) ?? null
+        : null,
+    [restaurantMap, sessionUser]
   );
 
   const activeWinBackByDishId = useMemo(() => {
@@ -296,46 +417,14 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
   const openAlertsCount = useMemo(
     () =>
       db.diagnosticAlerts.filter(
-        (a) => a.status !== "resolved" && a.severity !== "opportunity"
+        (a) =>
+          a.status !== "resolved" &&
+          (!sessionUser?.managedRestaurantId ||
+            a.restaurantId === sessionUser.managedRestaurantId)
       ).length,
-    [db.diagnosticAlerts]
+    [db.diagnosticAlerts, sessionUser]
   );
 
-  const topDishByVenueMap = useMemo(() => {
-    const map = new Map<string, MenuItem>();
-    for (const item of db.menuItems) {
-      const existing = map.get(item.restaurantId);
-      if (!existing || item.dishRating > existing.dishRating) {
-        map.set(item.restaurantId, item);
-      }
-    }
-    return map;
-  }, [db.menuItems]);
-
-  // Recipe count & min home cost per canonical dish slug
-  const recipeSummaryBySlug = useMemo(() => {
-    const map = new Map<string, { count: number; minHomeCostAud: number }>();
-    for (const rv of db.recipeVideos) {
-      const curr = map.get(rv.canonicalDishSlug);
-      if (!curr) {
-        map.set(rv.canonicalDishSlug, {
-          count: 1,
-          minHomeCostAud: rv.estimatedHomeCostPerServeAud,
-        });
-      } else {
-        map.set(rv.canonicalDishSlug, {
-          count: curr.count + 1,
-          minHomeCostAud: Math.min(
-            curr.minHomeCostAud,
-            rv.estimatedHomeCostPerServeAud
-          ),
-        });
-      }
-    }
-    return map;
-  }, [db.recipeVideos]);
-
-  // #1 Local Dish in selectedCity per canonical dish slug (for Cook vs Order loop-closer CTA)
   const bestLocalPlateBySlug = useMemo(() => {
     const map = new Map<string, { item: MenuItem; restaurant: Restaurant }>();
     for (const item of db.menuItems) {
@@ -358,11 +447,12 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
   }, [db.menuItems, restaurantMap, selectedCity]);
 
   const validCartItems = useMemo(() => {
+    if (isOwner) return [];
     const validIds = new Set(db.menuItems.map((m) => m.id));
     return persistedCart.items.filter(
       (ci) => validIds.has(ci.menuItemId) && ci.quantity > 0
     );
-  }, [persistedCart.items, db.menuItems]);
+  }, [isOwner, persistedCart.items, db.menuItems]);
 
   const cartQtyMap = useMemo(
     () => new Map(validCartItems.map((c) => [c.menuItemId, c.quantity])),
@@ -391,6 +481,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
 
   const handleUpdateCartQty = useCallback(
     (menuItemId: string, nextQty: number) => {
+      if (isOwner) return;
       writePersistedCart((prev) => {
         const clamped = Math.max(0, Math.min(20, Math.floor(nextQty)));
         const existingIdx = prev.items.findIndex(
@@ -407,11 +498,12 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
         return { ...prev, items: nextItems };
       });
     },
-    [writePersistedCart]
+    [isOwner, writePersistedCart]
   );
 
   const handleAddQtyToCart = useCallback(
     (menuItemId: string, deltaQty: number, openCartAfter = false) => {
+      if (isOwner) return;
       writePersistedCart((prev) => {
         const current =
           prev.items.find((i) => i.menuItemId === menuItemId)?.quantity ?? 0;
@@ -429,12 +521,11 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
       } else {
         const addedItem = db.menuItems.find((m) => m.id === menuItemId);
         if (addedItem) {
-          setToastBanner(`Added ${addedItem.name} to Smart Cart!`);
-          setTimeout(() => setToastBanner(null), 3000);
+          showToast(`Added ${addedItem.name} to Smart Cart!`, 2800);
         }
       }
     },
-    [writePersistedCart, db.menuItems]
+    [isOwner, writePersistedCart, db.menuItems, showToast]
   );
 
   const handleLoadDaalParadoxPreset = useCallback(() => {
@@ -497,17 +588,6 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     setHideOverhypedTraps(false);
     setSelectedDietary([]);
     setRecipeFormatFilter("All");
-    setSortBy("highest-dish");
-  };
-
-  const activateDaalParadoxSpotlight = () => {
-    setViewMode("dishes");
-    setActiveCravingSlug("daal-makhni");
-    setSearchQuery("");
-    setTopPlatesOnly(false);
-    setHiddenGemsOnly(false);
-    setHideOverhypedTraps(false);
-    setSelectedDietary([]);
     setSortBy("highest-dish");
   };
 
@@ -736,31 +816,22 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     ? db.menuItems.find((i) => i.id === inspectedDishState.dishId) ?? null
     : null;
 
-  const handleOpenQuickRate = () => {
-    const cityScopedFirst = db.menuItems.find((m) => {
-      const v = restaurantMap.get(m.restaurantId);
-      return (
-        v && (selectedCity === "All Australia" || v.city === selectedCity)
-      );
-    });
-    const defaultDish = filteredDishes[0] ?? cityScopedFirst ?? db.menuItems[0];
-    if (defaultDish) {
-      setReturnVenueId(null);
-      setAllowDishPickerInDrawer(true);
-      setInspectedDishState((prev) => ({
-        dishId: defaultDish.id,
-        initialTab: "reviews",
-        openNonce: (prev?.openNonce ?? 0) + 1,
+  const handleOpenQuickRate = useCallback(
+    (item: MenuItem, restaurant: Restaurant) => {
+      setQuickRateTarget((prev) => ({
+        nonce: (prev?.nonce ?? 0) + 1,
+        item,
+        restaurant,
       }));
-    }
-  };
+    },
+    []
+  );
 
   const handleInspectDishFromGrid = (
     item: MenuItem,
     initialTab: DishDrawerTab = "order"
   ) => {
     setReturnVenueId(null);
-    setAllowDishPickerInDrawer(false);
     setInspectedDishState((prev) => ({
       dishId: item.id,
       initialTab,
@@ -771,7 +842,6 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
   const handleInspectDishFromVenueMenu = (item: MenuItem) => {
     setReturnVenueId(inspectedVenueId);
     setInspectedVenueId(null);
-    setAllowDishPickerInDrawer(false);
     setInspectedDishState((prev) => ({
       dishId: item.id,
       initialTab: "order",
@@ -793,7 +863,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     setInspectedVenueId(venue.id);
   };
 
-  const handleReviewSubmitted = (result: CreateReviewResult) => {
+  const handleReviewCreated = (result: CreateReviewResult, item: MenuItem) => {
     setDb((prev) => ({
       ...prev,
       menuItems: prev.menuItems.map((m) =>
@@ -802,6 +872,12 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
       dishReviews: [result.review, ...prev.dishReviews],
       lastUpdatedAt: new Date().toISOString(),
     }));
+    showToast(
+      `Rated ${item.name}! Score updated ${result.previousDishRating.toFixed(
+        1
+      )}★ → ${result.newDishRating.toFixed(1)}★`,
+      4500
+    );
   };
 
   const handleRecipeUpvoted = (updatedRecipe: RecipeVideo) => {
@@ -813,16 +889,27 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     }));
   };
 
+  const handleRequestSubmitRecipe = (slug: string) => {
+    if (!sessionUser || sessionUser.role !== "diner") {
+      setPendingDinerAuthState({
+        message: "Sign in with a Diner account to submit a community recipe video.",
+        onResume: () => {
+          setSubmitRecipeState({ nonce: Date.now(), defaultSlug: slug });
+        },
+      });
+      setIsAuthSheetOpen(true);
+      return;
+    }
+    setSubmitRecipeState({ nonce: Date.now(), defaultSlug: slug });
+  };
+
   const handleRecipeCreated = (newRecipe: RecipeVideo) => {
     setDb((prev) => ({
       ...prev,
       recipeVideos: [newRecipe, ...prev.recipeVideos],
       lastUpdatedAt: new Date().toISOString(),
     }));
-    setToastBanner(
-      `Published "${newRecipe.title}" (${newRecipe.videoPlatform})!`
-    );
-    setTimeout(() => setToastBanner(null), 4500);
+    showToast(`Published "${newRecipe.title}" (${newRecipe.videoPlatform})!`);
   };
 
   const handleDirectOrderPlaced = (order: DirectOrderRecord) => {
@@ -831,12 +918,12 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
       directOrders: [order, ...(prev.directOrders ?? [])],
       lastUpdatedAt: new Date().toISOString(),
     }));
-    setToastBanner(
+    showToast(
       `Direct Order #${order.id} confirmed! Saved ${formatAud(
         order.savedVsAggregatorAud
-      )} in app fees.`
+      )} in app fees.`,
+      5000
     );
-    setTimeout(() => setToastBanner(null), 5000);
   };
 
   const handleDatabaseUpdated = useCallback(
@@ -846,32 +933,10 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     ) => {
       setDb((prev) => updater(prev));
       if (toastMessage) {
-        setToastBanner(toastMessage);
-        setTimeout(() => setToastBanner(null), 4500);
+        showToast(toastMessage);
       }
     },
-    []
-  );
-
-  const handlePreviewInDinerView = useCallback(
-    (restaurant: Restaurant, dish?: MenuItem) => {
-      setWorkspaceMode("diner");
-      if (dish) {
-        setInspectedVenueId(null);
-        setReturnVenueId(restaurant.id);
-        setAllowDishPickerInDrawer(false);
-        setInspectedDishState((prev) => ({
-          dishId: dish.id,
-          initialTab: "order",
-          openNonce: (prev?.openNonce ?? 0) + 1,
-        }));
-      } else {
-        setInspectedDishState(null);
-        setReturnVenueId(null);
-        setInspectedVenueId(restaurant.id);
-      }
-    },
-    []
+    [showToast]
   );
 
   const handleClearOrderedItemsAndClose = (orderedIds: string[]) => {
@@ -881,8 +946,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
       items: prev.items.filter((i) => !idSet.has(i.menuItemId)),
     }));
     setHandoffState(null);
-    setToastBanner("Cleared completed order items from your Smart Cart.");
-    setTimeout(() => setToastBanner(null), 4000);
+    showToast("Cleared completed order items from your Smart Cart.");
   };
 
   const handleResetDemo = async () => {
@@ -898,887 +962,855 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
           ...prev,
           items: prev.items.filter((i) => validIds.has(i.menuItemId)),
         }));
-        setToastBanner(
-          "Demo database reset to fresh Sydney & Melbourne seed state."
-        );
-        setTimeout(() => setToastBanner(null), 4000);
+        showToast("Demo database reset to fresh Sydney & Melbourne seed state.");
       }
     } finally {
       setIsResetting(false);
     }
   };
 
-  const activeFilterCount =
-    (searchQuery.trim() ? 1 : 0) +
-    (activeCravingSlug ? 1 : 0) +
+  const sheetBadgeFilterCount =
     (topPlatesOnly ? 1 : 0) +
     (hiddenGemsOnly ? 1 : 0) +
     (hideOverhypedTraps ? 1 : 0) +
+    (sortBy !== "highest-dish" ? 1 : 0) +
     (recipeFormatFilter !== "All" ? 1 : 0) +
     selectedDietary.length;
 
-  const hiddenGemsTotal = useMemo(
-    () =>
-      filteredDishes.filter((d) => {
-        const v = restaurantMap.get(d.restaurantId);
-        return (
-          v &&
-          computeParadoxMetrics(d.dishRating, v.venueRating).badgeType ===
-            "hidden-gem"
-        );
-      }).length,
-    [filteredDishes, restaurantMap]
-  );
-
-  const trapsTotal = useMemo(
-    () =>
-      filteredDishes.filter((d) => {
-        const v = restaurantMap.get(d.restaurantId);
-        return (
-          v &&
-          computeParadoxMetrics(d.dishRating, v.venueRating).badgeType ===
-            "overhyped-trap"
-        );
-      }).length,
-    [filteredDishes, restaurantMap]
-  );
-
-  const isMelbourneHero = selectedCity === "Melbourne";
+  const cartCount = cartOptimization.totalItemsCount;
+  const cartBestTotalAud = cartOptimization.splitPartnerPlan.grandTotalAud;
 
   return (
     <div
-      className={`min-h-screen flex flex-col pb-16 sm:pb-0 ${
-        workspaceMode === "b2b" ? "bg-slate-950" : ""
+      className={`min-h-screen flex flex-col overflow-x-hidden ${
+        isOwner ? "bg-slate-950" : "bg-[#FAF8F5]"
       }`}
     >
+      {/* Slim h-14 Native-App Top Header */}
       <Navbar
-        workspaceMode={workspaceMode}
-        onChangeWorkspaceMode={setWorkspaceMode}
+        sessionUser={sessionUser}
+        managedRestaurant={managedRestaurant}
         selectedCity={selectedCity}
-        onSelectCity={setSelectedCity}
-        onOpenQuickRate={handleOpenQuickRate}
-        onOpenCart={() => setIsSmartCartOpen(true)}
-        cartCount={cartOptimization.totalItemsCount}
-        cartBestTotalAud={cartOptimization.splitPartnerPlan.grandTotalAud}
-        onResetDemo={handleResetDemo}
-        isResetting={isResetting}
-        totalDishesCount={db.menuItems.length}
+        onSelectCity={handleManualCitySelect}
+        dinerTab={dinerTab}
+        onSelectDinerTab={setDinerTab}
+        ownerTab={ownerTab}
+        onSelectOwnerTab={setOwnerTab}
+        cartCount={cartCount}
         openAlertsCount={openAlertsCount}
+        onOpenCart={() => setIsSmartCartOpen(true)}
+        onOpenAuthSheet={() => {
+          setPendingDinerAuthState(null);
+          setIsAuthSheetOpen(true);
+        }}
+        onLogout={() => void handleLogout()}
       />
 
+      {/* Compact Toast Feedback */}
       {toastBanner && (
         <div
           role="status"
-          className="bg-emerald-900 text-emerald-50 px-4 py-2 text-center text-xs font-semibold flex items-center justify-center gap-2"
+          className="bg-emerald-800 text-emerald-50 px-4 py-2 text-center text-xs font-semibold flex items-center justify-center gap-1.5"
         >
-          <CheckCircle2 className="h-4 w-4 text-emerald-300" />
-          <span>{toastBanner}</span>
+          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
+          <span className="truncate">{toastBanner}</span>
         </div>
       )}
 
-      {workspaceMode === "b2b" ? (
+      {/* =====================================================================
+          SCOPED RESTAURANT OWNER PORTAL vs PUBLIC / DINER APP
+         ===================================================================== */}
+      {isOwner && sessionUser ? (
         <B2BOwnerPortal
           db={db}
-          selectedCity={selectedCity}
+          sessionUser={sessionUser}
+          activeTab={ownerTab}
+          onSelectTab={setOwnerTab}
           onDatabaseUpdated={handleDatabaseUpdated}
-          onPreviewInDinerView={handlePreviewInDinerView}
         />
       ) : (
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8 space-y-6">
-        {/* Editorial Hero & City-Aware "Daal Makhni Paradox" Callout */}
-        <section className="relative overflow-hidden rounded-3xl border border-stone-200 bg-gradient-to-br from-stone-900 via-stone-900 to-amber-950 p-6 text-white shadow-sm sm:p-8">
-          <div className="grid gap-6 lg:grid-cols-12 lg:items-center">
-            <div className="lg:col-span-7 space-y-3.5">
-              <div className="inline-flex items-center gap-2 rounded-full bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-300 border border-amber-400/30">
-                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>
-                  Dish Discovery · Smart Direct Cart · Cook vs Order ·{" "}
-                  {selectedCity}
-                </span>
-              </div>
-
-              <h1 className="font-editorial text-2xl font-bold leading-tight tracking-tight sm:text-4xl">
-                Stop ordering a {isMelbourneHero ? "3.4★" : "3.3★"} dish just
-                because the restaurant sign has 4.6★.
-              </h1>
-
-              <p className="max-w-2xl text-xs sm:text-sm leading-relaxed text-stone-300">
-                Google & delivery apps average ambient lighting, cocktails, and
-                40 menu items into one blunt venue score — then quietly pad menu
-                prices by 14–18%. <strong className="text-white">BottomUp</strong>{" "}
-                ranks every individual plate, optimizes{" "}
-                <span className="text-emerald-300 font-semibold">
-                  0% Commission Direct
-                </span>{" "}
-                baskets, and pairs every craving with{" "}
-                <span className="text-amber-300 font-semibold">
-                  Cook-at-Home Chef Videos
-                </span>
-                .
-              </p>
-
-              <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                <button
-                  type="button"
-                  onClick={handleLoadDaalParadoxPreset}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2.5 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-500 transition-colors cursor-pointer"
-                >
-                  <Zap className="h-3.5 w-3.5 text-amber-200" />
-                  <span>⚡ Load &ldquo;Daal Paradox&rdquo; 2-Venue Feast</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setViewMode("cook");
-                    setActiveCravingSlug("daal-makhni");
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2.5 text-xs font-bold text-amber-200 border border-amber-400/30 hover:bg-white/20 transition-colors cursor-pointer"
-                >
-                  <Film className="h-3.5 w-3.5" />
-                  <span>🎬 Cook Daal (~$3.20/serve) vs Order →</span>
-                </button>
-              </div>
-            </div>
-
-            {/* City-Aware Live Daal Makhni Paradox Explainer Card */}
-            <div className="lg:col-span-5 rounded-2xl bg-white/10 backdrop-blur-sm p-4 border border-white/15 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                  The Daal Makhni Paradox ·{" "}
-                  {isMelbourneHero ? "Melbourne" : "Sydney"} Proof
-                </span>
-                <span className="text-[11px] text-stone-300 tabular-nums">
-                  {isMelbourneHero
-                    ? "2.1 km apart in Melbourne"
-                    : "2.6 km apart in Sydney"}
-                </span>
-              </div>
-
-              {isMelbourneHero ? (
-                <div className="grid grid-cols-2 gap-2.5 text-xs tabular-nums">
-                  <div className="rounded-xl bg-rose-950/65 p-3 border border-rose-400/30">
-                    <div className="text-[11px] text-rose-200 font-semibold">
-                      Flinders Lane Pavilion
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-stone-300">
-                      Venue: <strong className="text-white">4.6★</strong>{" "}
-                      (Butter Chicken 4.9★)
-                    </div>
-                    <div className="mt-2 text-sm font-extrabold text-rose-300">
-                      Daal: 3.4★ (-1.2★)
-                    </div>
-                    <div className="mt-0.5 text-[10px] text-rose-200/90">
-                      $27.50 · “Rushed Simmer”
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl bg-emerald-950/65 p-3 border border-emerald-400/35">
-                    <div className="text-[11px] text-emerald-200 font-semibold">
-                      Brunswick St Charcoal
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-stone-300">
-                      Venue: <strong className="text-white">4.0★</strong>{" "}
-                      (Fitzroy storefront)
-                    </div>
-                    <div className="mt-2 text-sm font-extrabold text-emerald-300">
-                      Daal: 4.9★ (+0.9★)
-                    </div>
-                    <div className="mt-0.5 text-[10px] text-emerald-200/90">
-                      $20.00 · “24hr Ironbark Smoke”
-                    </div>
-                  </div>
+        <>
+          {/* Compact Sticky Search Omnibox + Single-Row Horizontal Craving Strip */}
+          <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-20 border-b border-stone-200/90 bg-[#FAF8F5]/95 backdrop-blur-md">
+            <div className="mx-auto max-w-7xl px-3.5 pt-2.5 pb-2 sm:px-6 lg:px-8 space-y-2">
+              {/* Row 1: Search Omnibox + Compact Filters Button */}
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0">
+                  <Search
+                    className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"
+                    aria-hidden="true"
+                  />
+                  <input
+                    ref={searchInputRef}
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search dish, craving, or restaurant…"
+                    aria-label="Search dish, craving, or restaurant"
+                    className="w-full min-h-10 rounded-full border border-stone-300 bg-white py-2 pl-9 pr-9 text-base sm:text-sm text-stone-900 placeholder:text-stone-400 shadow-2xs focus:outline-2 focus:outline-orange-700"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery("")}
+                      aria-label="Clear search"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 flex h-6 w-6 items-center justify-center rounded-full text-stone-500 hover:bg-stone-200 hover:text-stone-900 cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
-              ) : (
-                <div className="grid grid-cols-2 gap-2.5 text-xs tabular-nums">
-                  <div className="rounded-xl bg-rose-950/65 p-3 border border-rose-400/30">
-                    <div className="text-[11px] text-rose-200 font-semibold">
-                      Crown St Spice Room
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-stone-300">
-                      Venue: <strong className="text-white">4.6★</strong>{" "}
-                      (Butter Chicken 4.9★)
-                    </div>
-                    <div className="mt-2 text-sm font-extrabold text-rose-300">
-                      Daal: 3.3★ (-1.3★)
-                    </div>
-                    <div className="mt-0.5 text-[10px] text-rose-200/90">
-                      $26.00 · “Watery Gravy”
-                    </div>
-                  </div>
 
-                  <div className="rounded-xl bg-emerald-950/65 p-3 border border-emerald-400/35">
-                    <div className="text-[11px] text-emerald-200 font-semibold">
-                      Glebe Point Dhaba
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-stone-300">
-                      Venue: <strong className="text-white">3.9★</strong>{" "}
-                      (Modest canteen)
-                    </div>
-                    <div className="mt-2 text-sm font-extrabold text-emerald-300">
-                      Daal: 4.9★ (+1.0★)
-                    </div>
-                    <div className="mt-0.5 text-[10px] text-emerald-200/90">
-                      $19.50 · “24hr Coal Smoke”
-                    </div>
-                  </div>
-                </div>
-              )}
+                {dinerTab === "cook" && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleRequestSubmitRecipe(
+                        activeCravingSlug ?? "daal-makhni"
+                      )
+                    }
+                    className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-full bg-orange-700 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-orange-800 transition-colors cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Submit Recipe</span>
+                    <span className="sm:hidden">Submit</span>
+                  </button>
+                )}
 
-              <button
-                type="button"
-                onClick={activateDaalParadoxSpotlight}
-                className="w-full rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-extrabold text-stone-950 hover:bg-amber-300 transition-colors cursor-pointer"
-              >
-                Inspect Every Daal Makhni Side-by-Side →
-              </button>
-            </div>
-          </div>
-        </section>
-
-        {/* Search + Craving Chips + 3-Mode Explorer Toggle */}
-        <section
-          aria-label="Dish discovery controls"
-          className="rounded-2xl border border-stone-200 bg-white p-4 shadow-2xs space-y-4 sm:p-5"
-        >
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-            {/* Instant Search Bar */}
-            <div className="relative flex-1">
-              <Search
-                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"
-                aria-hidden="true"
-              />
-              <input
-                ref={searchInputRef}
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search dish ('Daal Makhni', 'Laksa', 'Parmi'), suburb ('Fitzroy', 'Surry Hills'), or recipe…"
-                aria-label="Search dishes, cuisines, tags, recipes, or restaurants"
-                className="w-full rounded-xl border border-stone-300 bg-[#FAF8F5] py-2.5 pl-10 pr-16 text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:outline-2 focus:outline-orange-700"
-              />
-              {searchQuery ? (
                 <button
                   type="button"
-                  onClick={() => setSearchQuery("")}
-                  aria-label="Clear search query"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-stone-500 hover:bg-stone-200 hover:text-stone-900 cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              ) : (
-                <kbd className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded border border-stone-300 bg-white px-1.5 py-0.5 font-mono text-[11px] text-stone-500 sm:inline-block">
-                  /
-                </kbd>
-              )}
-            </div>
-
-            {/* 3-Way View Mode Toggle: Rank by Dish vs Browse Restaurants vs Cook vs Order */}
-            <div
-              role="group"
-              aria-label="Explorer view mode"
-              className="flex flex-wrap shrink-0 rounded-xl border border-stone-200 bg-stone-100 p-1 gap-1"
-            >
-              <button
-                type="button"
-                onClick={() => setViewMode("dishes")}
-                aria-pressed={viewMode === "dishes"}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-all cursor-pointer ${
-                  viewMode === "dishes"
-                    ? "bg-stone-900 text-white shadow-2xs"
-                    : "text-stone-600 hover:text-stone-900"
-                }`}
-              >
-                <Utensils className="h-3.5 w-3.5" />
-                <span>🍲 Rank by Dish</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setViewMode("restaurants")}
-                aria-pressed={viewMode === "restaurants"}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-all cursor-pointer ${
-                  viewMode === "restaurants"
-                    ? "bg-stone-900 text-white shadow-2xs"
-                    : "text-stone-600 hover:text-stone-900"
-                }`}
-              >
-                <Store className="h-3.5 w-3.5" />
-                <span>🏪 Browse Restaurants</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setViewMode("cook")}
-                aria-pressed={viewMode === "cook"}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-all cursor-pointer ${
-                  viewMode === "cook"
-                    ? "bg-stone-900 text-white shadow-2xs"
-                    : "text-stone-600 hover:text-stone-900"
-                }`}
-              >
-                <Film className="h-3.5 w-3.5 text-orange-700" />
-                <span>🎬 Cook vs Order ({db.recipeVideos.length})</span>
-              </button>
-            </div>
-          </div>
-
-          {/* 1-Click Quick-Craving Chips */}
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-stone-500 mr-1">
-              Craving:
-            </span>
-            {QUICK_CRAVING_CHIPS.map((chip) => {
-              const active = activeCravingSlug === chip.slug;
-              return (
-                <button
-                  key={chip.slug}
-                  type="button"
-                  onClick={() =>
-                    setActiveCravingSlug((prev) =>
-                      prev === chip.slug ? null : chip.slug
-                    )
-                  }
-                  aria-pressed={active}
-                  className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
-                    active
-                      ? "bg-orange-700 text-white shadow-2xs ring-2 ring-orange-300"
-                      : "bg-[#FAF8F5] text-stone-800 border border-stone-200 hover:border-orange-300 hover:bg-orange-50/50"
+                  onClick={() => setIsFilterSheetOpen(true)}
+                  aria-label="Open filters and sort"
+                  className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                    sheetBadgeFilterCount > 0
+                      ? "border-stone-900 bg-stone-900 text-white"
+                      : "border-stone-300 bg-white text-stone-800 hover:bg-stone-100"
                   }`}
                 >
-                  {chip.label}
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Filters</span>
+                  {sheetBadgeFilterCount > 0 && (
+                    <span className="rounded-full bg-amber-400 px-1.5 py-0.2 text-[10px] font-extrabold text-stone-950 tabular-nums">
+                      {sheetBadgeFilterCount}
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              {/* Row 2: Single-Row Swipeable Craving Chips */}
+              <div
+                role="group"
+                aria-label="Quick cravings"
+                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
+              >
+                {CRAVING_STRIP_CHIPS.map((chip) => {
+                  const isAllActive =
+                    chip.key === "all" &&
+                    activeCravingSlug === null &&
+                    !hiddenGemsOnly;
+                  const isGemsActive = chip.key === "gems" && hiddenGemsOnly;
+                  const isSlugActive =
+                    chip.slug !== null && activeCravingSlug === chip.slug;
+                  const active = isAllActive || isGemsActive || isSlugActive;
+
+                  return (
+                    <button
+                      key={chip.key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        if (chip.key === "all") {
+                          setActiveCravingSlug(null);
+                          setHiddenGemsOnly(false);
+                        } else if (chip.key === "gems") {
+                          setHiddenGemsOnly((v) => !v);
+                        } else {
+                          setActiveCravingSlug((prev) =>
+                            prev === chip.slug ? null : chip.slug
+                          );
+                        }
+                      }}
+                      className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                        active
+                          ? "bg-stone-900 text-white shadow-2xs"
+                          : "bg-white text-stone-700 border border-stone-200/90 hover:border-stone-300 hover:bg-stone-100"
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Immediate Above-the-Fold Main Discovery Feed */}
+          <main
+            className={`mx-auto w-full max-w-7xl flex-1 px-3.5 pt-3.5 sm:px-6 lg:px-8 space-y-3.5 ${
+              cartCount > 0 ? "pb-36 md:pb-12" : "pb-24 md:pb-12"
+            }`}
+          >
+            {/* Subtle 1-Line Count & Reset Filter Hint */}
+            <div className="flex items-center justify-between gap-2 px-0.5 text-xs text-stone-500 tabular-nums">
+              <span>
+                {dinerTab === "dishes" && (
+                  <>
+                    <strong className="text-stone-900">
+                      {filteredDishes.length}
+                    </strong>{" "}
+                    {filteredDishes.length === 1 ? "dish" : "dishes"}
+                    {selectedCity !== "All Australia"
+                      ? ` in ${selectedCity}`
+                      : " across Sydney & Melbourne"}
+                  </>
+                )}
+                {dinerTab === "restaurants" && (
+                  <>
+                    <strong className="text-stone-900">
+                      {restaurantEntries.length}
+                    </strong>{" "}
+                    {restaurantEntries.length === 1 ? "venue" : "venues"}
+                    {selectedCity !== "All Australia"
+                      ? ` in ${selectedCity}`
+                      : " across Sydney & Melbourne"}
+                  </>
+                )}
+                {dinerTab === "cook" && (
+                  <>
+                    <strong className="text-stone-900">
+                      {filteredRecipes.length}
+                    </strong>{" "}
+                    cook-at-home chef &amp; creator videos
+                  </>
+                )}
+              </span>
+
+              {(sheetBadgeFilterCount > 0 ||
+                activeCravingSlug !== null ||
+                searchQuery.trim().length > 0) && (
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className="font-bold text-orange-800 hover:underline cursor-pointer"
+                >
+                  Clear filters
+                </button>
+              )}
+            </div>
+
+            {/* Dishes Grid */}
+            {dinerTab === "dishes" &&
+              (filteredDishes.length > 0 ? (
+                <section
+                  aria-label="Ranked dishes"
+                  className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+                >
+                  {filteredDishes.map((item) => {
+                    const venue = restaurantMap.get(item.restaurantId);
+                    if (!venue) return null;
+                    return (
+                      <DishCard
+                        key={item.id}
+                        item={item}
+                        restaurant={venue}
+                        partnerListings={db.partnerListings}
+                        activeWinBack={activeWinBackByDishId.get(item.id)}
+                        cartQty={cartQtyMap.get(item.id) ?? 0}
+                        onUpdateCartQty={handleUpdateCartQty}
+                        onInspectDish={handleInspectDishFromGrid}
+                        onInspectVenue={handleInspectVenue}
+                        onOpenQuickRate={handleOpenQuickRate}
+                      />
+                    );
+                  })}
+                </section>
+              ) : (
+                <div className="rounded-3xl border border-stone-200 bg-white p-10 text-center space-y-3">
+                  <p className="font-editorial text-lg font-bold text-stone-900">
+                    No dishes match your active filters
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearAllFilters();
+                      handleManualCitySelect("All Australia");
+                    }}
+                    className="inline-flex min-h-10 items-center rounded-xl bg-stone-900 px-4 py-2 text-xs font-bold text-white hover:bg-orange-800 cursor-pointer"
+                  >
+                    Reset Filters
+                  </button>
+                </div>
+              ))}
+
+            {/* Venues Grid */}
+            {dinerTab === "restaurants" &&
+              (restaurantEntries.length > 0 ? (
+                <section
+                  aria-label="Restaurants directory"
+                  className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+                >
+                  {restaurantEntries.map(({ venue, matchedDish }) => {
+                    const items = db.menuItems.filter(
+                      (i) => i.restaurantId === venue.id
+                    );
+                    return (
+                      <RestaurantCard
+                        key={venue.id}
+                        restaurant={venue}
+                        menuItems={items}
+                        highlightedDish={matchedDish}
+                        onInspectVenue={handleInspectVenue}
+                        onInspectDish={(d) =>
+                          handleInspectDishFromGrid(d, "order")
+                        }
+                      />
+                    );
+                  })}
+                </section>
+              ) : (
+                <div className="rounded-3xl border border-stone-200 bg-white p-10 text-center space-y-3">
+                  <p className="font-editorial text-lg font-bold text-stone-900">
+                    No venues match your search
+                  </p>
+                  <button
+                    type="button"
+                    onClick={clearAllFilters}
+                    className="inline-flex min-h-10 items-center rounded-xl bg-stone-900 px-4 py-2 text-xs font-bold text-white hover:bg-orange-800 cursor-pointer"
+                  >
+                    Clear Search
+                  </button>
+                </div>
+              ))}
+
+            {/* Recipes Grid */}
+            {dinerTab === "cook" &&
+              (filteredRecipes.length > 0 ? (
+                <section
+                  aria-label="Cook vs Order recipe videos"
+                  className="grid gap-4 lg:grid-cols-2"
+                >
+                  {filteredRecipes.map((rv) => (
+                    <RecipeVideoCard
+                      key={rv.id}
+                      recipe={rv}
+                      bestLocalMatch={
+                        bestLocalPlateBySlug.get(rv.canonicalDishSlug) ?? null
+                      }
+                      onUpvote={handleRecipeUpvoted}
+                      onAddBestLocalToCart={(menuItemId) =>
+                        handleAddQtyToCart(menuItemId, 1, false)
+                      }
+                      onInspectBestLocalDish={(item) =>
+                        handleInspectDishFromGrid(item, "order")
+                      }
+                    />
+                  ))}
+                </section>
+              ) : (
+                <div className="rounded-3xl border border-stone-200 bg-white p-10 text-center space-y-3">
+                  <p className="font-editorial text-lg font-bold text-stone-900">
+                    No recipe videos match your filters
+                  </p>
+                  <div className="flex items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={clearAllFilters}
+                      className="min-h-10 rounded-xl border border-stone-300 bg-white px-4 py-2 text-xs font-semibold text-stone-800 hover:bg-stone-100 cursor-pointer"
+                    >
+                      Reset Filters
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleRequestSubmitRecipe(
+                          activeCravingSlug ?? "daal-makhni"
+                        )
+                      }
+                      className="min-h-10 rounded-xl bg-orange-700 px-4 py-2 text-xs font-bold text-white hover:bg-orange-800 cursor-pointer"
+                    >
+                      + Submit Recipe
+                    </button>
+                  </div>
+                </div>
+              ))}
+          </main>
+
+          {/* UberEats-Style Floating Smart Cart Pill right above Mobile Bottom Tab Bar */}
+          {cartCount > 0 && (
+            <div className="fixed inset-x-3 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 md:hidden">
+              <button
+                type="button"
+                onClick={() => setIsSmartCartOpen(true)}
+                className="flex min-h-12 w-full items-center justify-between rounded-2xl bg-emerald-800 px-4 py-3 text-xs font-extrabold text-white shadow-xl ring-1 ring-emerald-600/40 tabular-nums cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <ShoppingBag className="h-4 w-4 text-amber-300" />
+                  <span>
+                    View Smart Cart · {cartCount}{" "}
+                    {cartCount === 1 ? "item" : "items"}
+                  </span>
+                </span>
+                <span>{formatAud(cartBestTotalAud)} →</span>
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* =====================================================================
+          FIXED MOBILE BOTTOM TAB BAR (`md:hidden`, Safe-Area Inset Aware)
+         ===================================================================== */}
+      <nav
+        aria-label="Mobile primary navigation"
+        className={`fixed bottom-0 inset-x-0 z-30 border-t pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden ${
+          isOwner
+            ? "border-slate-800 bg-slate-950/95 text-slate-300"
+            : "border-stone-200 bg-white/95 text-stone-600"
+        }`}
+      >
+        {isOwner ? (
+          <div className="grid h-14 grid-cols-4">
+            {(
+              [
+                {
+                  id: "overview",
+                  label: "Overview",
+                  icon: LayoutGrid,
+                  badge: openAlertsCount,
+                },
+                { id: "rivals", label: "5km Rivals", icon: Compass, badge: 0 },
+                { id: "direct", label: "Direct", icon: Store, badge: 0 },
+                { id: "winback", label: "Win-Back", icon: Megaphone, badge: 0 },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const active = ownerTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setOwnerTab(tab.id)}
+                  aria-current={active ? "page" : undefined}
+                  className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                    active ? "text-emerald-400" : "text-slate-400"
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  <span>{tab.label}</span>
+                  {tab.badge > 0 && (
+                    <span className="absolute top-1.5 right-5 rounded-full bg-rose-600 px-1.5 text-[9px] font-extrabold text-white tabular-nums">
+                      {tab.badge}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
-
-          {/* Mode-Specific Filter Bars */}
-          {viewMode === "dishes" && (
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-3.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setTopPlatesOnly((v) => !v)}
-                  aria-pressed={topPlatesOnly}
-                  className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
-                    topPlatesOnly
-                      ? "bg-amber-600 text-white border-amber-600"
-                      : "bg-amber-50/80 text-amber-950 border-amber-300 hover:bg-amber-100"
-                  }`}
-                >
-                  <Award className="h-3.5 w-3.5" />
-                  <span>⭐ 4.5★+ Top Plates</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setHiddenGemsOnly((v) => !v)}
-                  aria-pressed={hiddenGemsOnly}
-                  className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
-                    hiddenGemsOnly
-                      ? "bg-emerald-700 text-white border-emerald-700"
-                      : "bg-emerald-50/70 text-emerald-900 border-emerald-200 hover:bg-emerald-100"
-                  }`}
-                >
-                  <span>✨ Hidden Gems Only</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setHideOverhypedTraps((v) => !v)}
-                  aria-pressed={hideOverhypedTraps}
-                  className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
-                    hideOverhypedTraps
-                      ? "bg-stone-900 text-white border-stone-900"
-                      : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
-                  }`}
-                >
-                  <ShieldAlert className="h-3.5 w-3.5 text-rose-600" />
-                  <span>🛡️ Hide Overhyped Traps</span>
-                </button>
-
-                <span className="mx-1 hidden h-4 w-px bg-stone-200 sm:inline-block" />
-
-                {DIETARY_FILTER_PILLS.map((pill) => {
-                  const active = selectedDietary.includes(pill.tag);
-                  return (
-                    <button
-                      key={pill.tag}
-                      type="button"
-                      onClick={() => toggleDietary(pill.tag)}
-                      aria-pressed={active}
-                      className={`rounded-full px-2.5 py-1.5 text-xs font-medium border transition-colors cursor-pointer ${
-                        active
-                          ? "bg-stone-800 text-white border-stone-800"
-                          : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
-                      }`}
-                    >
-                      {pill.label}
-                    </button>
-                  );
-                })}
-
-                {activeFilterCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={clearAllFilters}
-                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-semibold text-orange-800 hover:bg-orange-50 cursor-pointer"
-                  >
-                    <FilterX className="h-3.5 w-3.5" />
-                    <span>Clear ({activeFilterCount})</span>
-                  </button>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2">
-                <ArrowUpDown
-                  className="h-3.5 w-3.5 text-stone-500"
-                  aria-hidden="true"
-                />
-                <label htmlFor="dish-sort-select" className="sr-only">
-                  Sort dishes by
-                </label>
-                <select
-                  id="dish-sort-select"
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as SortOption)}
-                  className="rounded-xl border border-stone-300 bg-[#FAF8F5] px-3 py-1.5 text-xs font-semibold text-stone-900 focus:outline-2 focus:outline-orange-700 cursor-pointer"
-                >
-                  <option value="highest-dish">Sort: Highest Dish ★</option>
-                  <option value="biggest-gem">
-                    Sort: Biggest Hidden Gem (+Δ)
-                  </option>
-                  <option value="lowest-price">
-                    Sort: Lowest Price ($AUD)
-                  </option>
-                  <option value="most-reviewed">Sort: Most Reviewed</option>
-                </select>
-              </div>
-            </div>
-          )}
-
-          {viewMode === "cook" && (
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-3.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    { key: "All", label: "All Recipe Formats" },
-                    { key: "Full Masterclass", label: "🔥 Full Masterclasses" },
-                    { key: "60s Short", label: "⚡ 60s Shorts & Reels" },
-                    { key: "Chef Secret", label: "🔬 Chef Secrets" },
-                    { key: "Weeknight", label: "🕒 Easy Weeknight" },
-                  ] as const
-                ).map((tab) => {
-                  const active = recipeFormatFilter === tab.key;
-                  return (
-                    <button
-                      key={tab.key}
-                      type="button"
-                      onClick={() => setRecipeFormatFilter(tab.key)}
-                      aria-pressed={active}
-                      className={`rounded-full px-3 py-1.5 text-xs font-semibold border transition-colors cursor-pointer ${
-                        active
-                          ? "bg-stone-900 text-white border-stone-900"
-                          : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                onClick={() =>
-                  setSubmitRecipeState({
-                    nonce: Date.now(),
-                    defaultSlug: activeCravingSlug ?? "daal-makhni",
-                  })
-                }
-                className="inline-flex items-center gap-1.5 rounded-xl bg-orange-700 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-orange-800 transition-colors cursor-pointer"
-              >
-                <Plus className="h-4 w-4" />
-                <span>+ Submit Recipe Video</span>
-              </button>
-            </div>
-          )}
-        </section>
-
-        {/* Results Summary Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-stone-600 tabular-nums">
-          {viewMode === "dishes" && (
-            <div>
-              Showing{" "}
-              <strong className="text-stone-900">{filteredDishes.length}</strong>{" "}
-              {filteredDishes.length === 1 ? "dish" : "dishes"} in{" "}
-              <strong className="text-stone-900">{selectedCity}</strong> ·{" "}
-              <span className="text-emerald-800 font-semibold">
-                {hiddenGemsTotal} Hidden Gems
-              </span>{" "}
-              ·{" "}
-              <span className="text-rose-800 font-semibold">
-                {trapsTotal} Below-Venue Traps
-              </span>
-            </div>
-          )}
-
-          {viewMode === "restaurants" && (
-            <div>
-              Showing{" "}
-              <strong className="text-stone-900">
-                {restaurantEntries.length}
-              </strong>{" "}
-              {restaurantEntries.length === 1 ? "restaurant" : "restaurants"}{" "}
-              in <strong className="text-stone-900">{selectedCity}</strong>
-              {activeCravingSlug || searchQuery.trim()
-                ? " — ranked by matching dish rating!"
-                : " — click any venue to inspect What to Order vs What to Avoid"}
-            </div>
-          )}
-
-          {viewMode === "cook" && (
-            <div>
-              Showing{" "}
-              <strong className="text-stone-900">
-                {filteredRecipes.length}
-              </strong>{" "}
-              YouTube, Shorts, Reel & TikTok culinary videos — comparing{" "}
-              <strong className="text-emerald-800">
-                Aussie Home Batch Cost ($AUD)
-              </strong>{" "}
-              against{" "}
-              <strong className="text-stone-900">
-                {selectedCity}&apos;s #1 Local Takeaway Plate
-              </strong>
-            </div>
-          )}
-        </div>
-
-        {/* Main Discovery Grid */}
-        {viewMode === "dishes" &&
-          (filteredDishes.length > 0 ? (
-            <section
-              aria-label="Ranked dishes"
-              className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3"
-            >
-              {filteredDishes.map((item) => {
-                const venue = restaurantMap.get(item.restaurantId);
-                if (!venue) return null;
-                return (
-                  <DishCard
-                    key={item.id}
-                    item={item}
-                    restaurant={venue}
-                    venueTopDish={topDishByVenueMap.get(venue.id)}
-                    partnerListings={db.partnerListings}
-                    recipeSummary={recipeSummaryBySlug.get(
-                      item.canonicalDishSlug
-                    )}
-                    activeWinBack={activeWinBackByDishId.get(item.id)}
-                    cartQty={cartQtyMap.get(item.id) ?? 0}
-                    onUpdateCartQty={handleUpdateCartQty}
-                    onInspectDish={handleInspectDishFromGrid}
-                    onInspectVenue={handleInspectVenue}
-                  />
-                );
-              })}
-            </section>
-          ) : (
-            <div className="rounded-3xl border border-stone-200 bg-white p-12 text-center space-y-3">
-              <p className="font-editorial text-xl font-bold text-stone-900">
-                No dishes match your active filters
-              </p>
-              <p className="text-xs text-stone-600 max-w-md mx-auto">
-                Try relaxing a dietary tag, switching from {selectedCity} to All
-                Australia, or clearing the search query.
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  clearAllFilters();
-                  setSelectedCity("All Australia");
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-orange-800 cursor-pointer"
-              >
-                Reset All Filters
-              </button>
-            </div>
-          ))}
-
-        {viewMode === "restaurants" &&
-          (restaurantEntries.length > 0 ? (
-            <section
-              aria-label="Restaurants directory"
-              className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3"
-            >
-              {restaurantEntries.map(({ venue, matchedDish }) => {
-                const items = db.menuItems.filter(
-                  (i) => i.restaurantId === venue.id
-                );
-                return (
-                  <RestaurantCard
-                    key={venue.id}
-                    restaurant={venue}
-                    menuItems={items}
-                    highlightedDish={matchedDish}
-                    onInspectVenue={handleInspectVenue}
-                    onInspectDish={(d) => handleInspectDishFromGrid(d, "order")}
-                  />
-                );
-              })}
-            </section>
-          ) : (
-            <div className="rounded-3xl border border-stone-200 bg-white p-12 text-center space-y-3">
-              <p className="font-editorial text-xl font-bold text-stone-900">
-                No restaurants match your search
-              </p>
-              <button
-                type="button"
-                onClick={clearAllFilters}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-orange-800 cursor-pointer"
-              >
-                Clear Search
-              </button>
-            </div>
-          ))}
-
-        {viewMode === "cook" &&
-          (filteredRecipes.length > 0 ? (
-            <section
-              aria-label="Cook vs Order recipe videos"
-              className="grid gap-5 lg:grid-cols-2"
-            >
-              {filteredRecipes.map((rv) => (
-                <RecipeVideoCard
-                  key={rv.id}
-                  recipe={rv}
-                  bestLocalMatch={
-                    bestLocalPlateBySlug.get(rv.canonicalDishSlug) ?? null
-                  }
-                  onUpvote={handleRecipeUpvoted}
-                  onAddBestLocalToCart={(menuItemId) =>
-                    handleAddQtyToCart(menuItemId, 1, false)
-                  }
-                  onInspectBestLocalDish={(item) =>
-                    handleInspectDishFromGrid(item, "order")
-                  }
-                />
-              ))}
-            </section>
-          ) : (
-            <div className="rounded-3xl border border-stone-200 bg-white p-12 text-center space-y-3">
-              <p className="font-editorial text-xl font-bold text-stone-900">
-                No recipe videos match your active filters
-              </p>
-              <div className="flex items-center justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={clearAllFilters}
-                  className="rounded-xl border border-stone-300 bg-white px-4 py-2.5 text-xs font-semibold text-stone-800 hover:bg-stone-100 cursor-pointer"
-                >
-                  Reset Filters
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSubmitRecipeState({
-                      nonce: Date.now(),
-                      defaultSlug: activeCravingSlug ?? "daal-makhni",
-                    })
-                  }
-                  className="rounded-xl bg-orange-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-orange-800 cursor-pointer"
-                >
-                  + Submit Recipe Video
-                </button>
-              </div>
-            </div>
-          ))}
-        </main>
-      )}
-
-      {/* Sticky Mobile Smart Cart Bar */}
-      {workspaceMode === "diner" && cartOptimization.totalItemsCount > 0 && (
-        <div className="fixed bottom-0 inset-x-0 z-30 border-t border-stone-300 bg-stone-900 p-3 text-white shadow-xl sm:hidden">
-          <button
-            type="button"
-            onClick={() => setIsSmartCartOpen(true)}
-            className="flex w-full items-center justify-between rounded-xl bg-emerald-700 px-4 py-3 text-xs font-extrabold text-white tabular-nums cursor-pointer"
-          >
-            <span className="inline-flex items-center gap-2">
-              <ShoppingBag className="h-4 w-4 text-amber-300" />
-              <span>
-                Smart Cart ({cartOptimization.totalItemsCount}) · Best{" "}
-                {formatAud(cartOptimization.splitPartnerPlan.grandTotalAud)}
-              </span>
-            </span>
-            <span className="inline-flex items-center gap-1">
-              Optimize
-              <ArrowRight className="h-4 w-4" />
-            </span>
-          </button>
-        </div>
-      )}
-
-      {/* Editorial / Executive Footer */}
-      <footer
-        className={`mt-12 border-t py-6 ${
-          workspaceMode === "b2b"
-            ? "border-slate-800 bg-slate-950 text-slate-400"
-            : "border-stone-200 bg-white text-stone-500"
-        }`}
-      >
-        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 text-xs sm:flex-row sm:px-6 lg:px-8">
-          <p>
-            <strong
-              className={`font-editorial ${
-                workspaceMode === "b2b" ? "text-white" : "text-stone-800"
+        ) : (
+          <div className="grid h-14 grid-cols-4">
+            <button
+              type="button"
+              onClick={() => setDinerTab("dishes")}
+              aria-current={dinerTab === "dishes" ? "page" : undefined}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                dinerTab === "dishes" ? "text-orange-700" : "text-stone-500"
               }`}
             >
-              BottomUp
-            </strong>{" "}
-            — Dish Discovery, Smart Direct Ordering, Cook-at-Home & Restaurant
-            Owner Suite · Sydney & Melbourne · AUD $
-          </p>
-          <p className="tabular-nums">
-            {db.restaurants.length} Venues · {db.menuItems.length} Plates ·{" "}
-            {db.recipeVideos.length} Recipe Videos ·{" "}
-            {db.winBackCampaigns.filter((c) => c.status === "active").length}{" "}
-            Win-Back Offers · {db.dishReviews.length} Reviews
-          </p>
+              <Utensils className="h-4 w-4" />
+              <span>Dishes</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDinerTab("restaurants")}
+              aria-current={dinerTab === "restaurants" ? "page" : undefined}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                dinerTab === "restaurants"
+                  ? "text-orange-700"
+                  : "text-stone-500"
+              }`}
+            >
+              <Store className="h-4 w-4" />
+              <span>Venues</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDinerTab("cook")}
+              aria-current={dinerTab === "cook" ? "page" : undefined}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                dinerTab === "cook" ? "text-orange-700" : "text-stone-500"
+              }`}
+            >
+              <Film className="h-4 w-4" />
+              <span>Recipes</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setPendingDinerAuthState(null);
+                setIsAuthSheetOpen(true);
+              }}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                sessionUser ? "text-emerald-700" : "text-stone-500"
+              }`}
+            >
+              <User className="h-4 w-4" />
+              <span className="truncate max-w-[72px]">
+                {sessionUser ? sessionUser.handle : "Account"}
+              </span>
+            </button>
+          </div>
+        )}
+      </nav>
+
+      {/* =====================================================================
+          FILTER & SORT BOTTOM SHEET (Replaces 3 Rows of Filter Clutter)
+         ===================================================================== */}
+      <BottomSheet
+        isOpen={isFilterSheetOpen}
+        onClose={() => setIsFilterSheetOpen(false)}
+        title="Filters & Sort"
+        subtitle="Refine dishes, dietary tags, and ranking order"
+      >
+        <div className="space-y-4">
+          {/* Paradox & Quality Toggles */}
+          <div className="space-y-2">
+            <span className="block text-xs font-bold uppercase tracking-wider text-stone-500">
+              Dish Signals
+            </span>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setHiddenGemsOnly((v) => !v)}
+                aria-pressed={hiddenGemsOnly}
+                className={`min-h-10 rounded-full px-3.5 py-2 text-xs font-bold border transition-colors cursor-pointer ${
+                  hiddenGemsOnly
+                    ? "border-emerald-700 bg-emerald-700 text-white"
+                    : "border-stone-200 bg-white text-stone-800"
+                }`}
+              >
+                ✨ Gems Only (+0.5★ vs Venue)
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setHideOverhypedTraps((v) => !v)}
+                aria-pressed={hideOverhypedTraps}
+                className={`min-h-10 rounded-full px-3.5 py-2 text-xs font-bold border transition-colors cursor-pointer ${
+                  hideOverhypedTraps
+                    ? "border-stone-900 bg-stone-900 text-white"
+                    : "border-stone-200 bg-white text-stone-800"
+                }`}
+              >
+                🛡️ Hide Traps
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTopPlatesOnly((v) => !v)}
+                aria-pressed={topPlatesOnly}
+                className={`min-h-10 rounded-full px-3.5 py-2 text-xs font-bold border transition-colors cursor-pointer ${
+                  topPlatesOnly
+                    ? "border-amber-600 bg-amber-600 text-white"
+                    : "border-stone-200 bg-white text-stone-800"
+                }`}
+              >
+                ⭐ 4.5★+ Only
+              </button>
+            </div>
+          </div>
+
+          {/* Dietary Tags */}
+          <div className="space-y-2">
+            <span className="block text-xs font-bold uppercase tracking-wider text-stone-500">
+              Dietary Preferences
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {DIETARY_FILTER_PILLS.map((pill) => {
+                const active = selectedDietary.includes(pill.tag);
+                return (
+                  <button
+                    key={pill.tag}
+                    type="button"
+                    onClick={() => toggleDietary(pill.tag)}
+                    aria-pressed={active}
+                    className={`min-h-10 rounded-full px-3.5 py-2 text-xs font-bold border transition-colors cursor-pointer ${
+                      active
+                        ? "border-stone-900 bg-stone-900 text-white"
+                        : "border-stone-200 bg-white text-stone-700"
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Sort Order */}
+          <div className="space-y-2">
+            <span className="block text-xs font-bold uppercase tracking-wider text-stone-500">
+              Sort Dishes By
+            </span>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { id: "highest-dish", label: "Highest Dish ★" },
+                  { id: "biggest-gem", label: "Biggest Gem (+Δ)" },
+                  { id: "lowest-price", label: "Lowest Price ($)" },
+                  { id: "most-reviewed", label: "Most Reviewed" },
+                ] as const
+              ).map((opt) => {
+                const active = sortBy === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setSortBy(opt.id)}
+                    className={`min-h-10 rounded-xl border px-3 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                      active
+                        ? "border-orange-700 bg-orange-50 text-orange-950"
+                        : "border-stone-200 bg-white text-stone-700"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Recipe Format Filter (when browsing Recipes) */}
+          {dinerTab === "cook" && (
+            <div className="space-y-2">
+              <span className="block text-xs font-bold uppercase tracking-wider text-stone-500">
+                Recipe Video Format
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    { key: "All", label: "All Formats" },
+                    { key: "Full Masterclass", label: "Full Masterclass" },
+                    { key: "60s Short", label: "60s Short" },
+                    { key: "Chef Secret", label: "Chef Secret" },
+                    { key: "Weeknight", label: "Easy Weeknight" },
+                  ] as const
+                ).map((fmt) => {
+                  const active = recipeFormatFilter === fmt.key;
+                  return (
+                    <button
+                      key={fmt.key}
+                      type="button"
+                      onClick={() => setRecipeFormatFilter(fmt.key)}
+                      className={`min-h-9 rounded-full border px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                        active
+                          ? "border-stone-900 bg-stone-900 text-white"
+                          : "border-stone-200 bg-white text-stone-700"
+                      }`}
+                    >
+                      {fmt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center gap-2 pt-2 border-t border-stone-200">
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="min-h-11 flex-1 rounded-xl border border-stone-300 bg-white px-4 py-2.5 text-xs font-bold text-stone-700 hover:bg-stone-100 cursor-pointer"
+            >
+              Clear All
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsFilterSheetOpen(false)}
+              className="min-h-11 flex-1 rounded-xl bg-stone-900 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-orange-800 cursor-pointer"
+            >
+              Show Results
+            </button>
+          </div>
         </div>
-      </footer>
+      </BottomSheet>
 
-      {/* Full Categorized Venue Menu Inspector Drawer */}
-      <VenueMenuDrawer
-        restaurant={inspectedVenue}
-        menuItems={db.menuItems}
-        partnerListings={db.partnerListings}
-        winBackCampaigns={db.winBackCampaigns}
-        cartQtyMap={cartQtyMap}
-        onUpdateCartQty={handleUpdateCartQty}
-        onClose={() => setInspectedVenueId(null)}
-        onInspectDish={handleInspectDishFromVenueMenu}
-      />
-
-      {/* Dish Detail, 3-Tab Order / Cook vs Order / Reviews Drawer */}
-      <DishDetailReviewDrawer
-        item={inspectedDish}
-        initialTab={inspectedDishState?.initialTab ?? "order"}
-        openNonce={inspectedDishState?.openNonce ?? 0}
-        selectedCity={selectedCity}
-        allowDishPicker={allowDishPickerInDrawer}
-        returnVenue={returnVenue}
-        onBackToVenue={handleBackToVenueMenu}
-        allMenuItems={db.menuItems}
-        allRestaurants={db.restaurants}
-        allReviews={db.dishReviews}
-        allPartnerListings={db.partnerListings}
-        allRecipeVideos={db.recipeVideos}
-        allWinBackCampaigns={db.winBackCampaigns}
-        fulfillmentMode={persistedCart.fulfillmentMode}
-        onChangeFulfillmentMode={(mode) =>
-          writePersistedCart((prev) => ({ ...prev, fulfillmentMode: mode }))
-        }
-        hasDeliveryPass={persistedCart.hasDeliveryPass}
-        onToggleDeliveryPass={() =>
-          writePersistedCart((prev) => ({
-            ...prev,
-            hasDeliveryPass: !prev.hasDeliveryPass,
-          }))
-        }
-        cartQty={inspectedDish ? cartQtyMap.get(inspectedDish.id) ?? 0 : 0}
-        onAddQtyToCart={handleAddQtyToCart}
-        onSelectDish={(nextDish) =>
-          setInspectedDishState((prev) => ({
-            dishId: nextDish.id,
-            initialTab: prev?.initialTab ?? "order",
-            openNonce: prev?.openNonce ?? 1,
-          }))
-        }
-        onInspectVenue={handleInspectVenue}
-        onReviewSubmitted={handleReviewSubmitted}
-        onRecipeUpvoted={handleRecipeUpvoted}
-        onOpenSubmitRecipe={(slug) =>
-          setSubmitRecipeState({ nonce: Date.now(), defaultSlug: slug })
-        }
+      {/* =====================================================================
+          ROLE-BASED AUTH & ACCOUNT SHEET
+         ===================================================================== */}
+      <AuthBottomSheet
+        isOpen={isAuthSheetOpen}
         onClose={() => {
-          setInspectedDishState(null);
-          setReturnVenueId(null);
+          setIsAuthSheetOpen(false);
+          setPendingDinerAuthState(null);
         }}
+        sessionUser={sessionUser}
+        managedRestaurant={managedRestaurant}
+        pendingActionMessage={pendingDinerAuthState?.message ?? null}
+        dinerOnlyPrompt={Boolean(pendingDinerAuthState)}
+        onAuthSuccess={handleAuthSuccess}
+        onLogoutSuccess={handleLogout}
+        onResetDemo={handleResetDemo}
+        isResetting={isResetting}
       />
 
-      {/* Smart Cart Dual-Strategy Optimizer Drawer */}
-      <SmartCartDrawer
-        isOpen={isSmartCartOpen}
-        onClose={() => setIsSmartCartOpen(false)}
-        selectedCity={selectedCity}
-        cartItems={validCartItems}
-        fulfillmentMode={persistedCart.fulfillmentMode}
-        onChangeFulfillmentMode={(mode) =>
-          writePersistedCart((prev) => ({ ...prev, fulfillmentMode: mode }))
-        }
-        hasDeliveryPass={persistedCart.hasDeliveryPass}
-        onToggleDeliveryPass={() =>
-          writePersistedCart((prev) => ({
-            ...prev,
-            hasDeliveryPass: !prev.hasDeliveryPass,
-          }))
-        }
-        selectedStrategy={persistedCart.selectedStrategy}
-        onSelectStrategy={(strategy) =>
-          writePersistedCart((prev) => ({
-            ...prev,
-            selectedStrategy: strategy,
-          }))
-        }
-        selectedSinglePlatform={persistedCart.selectedSinglePlatform}
-        onSelectSinglePlatform={(platform) =>
-          writePersistedCart((prev) => ({
-            ...prev,
-            selectedSinglePlatform: platform,
-          }))
-        }
-        optimization={cartOptimization}
-        allMenuItems={db.menuItems}
-        allRestaurants={db.restaurants}
-        onUpdateQty={handleUpdateCartQty}
-        onClearCart={() =>
-          writePersistedCart((prev) => ({ ...prev, items: [] }))
-        }
-        onLoadDaalParadoxPreset={handleLoadDaalParadoxPreset}
-        onLoadMixedSplitPreset={handleLoadMixedSplitPreset}
-        onProceedToHandoff={(legs, strategyTitle) => {
-          setIsSmartCartOpen(false);
-          setHandoffState({
-            sessionId: Date.now(),
-            legs,
-            strategyTitle,
-          });
-        }}
-      />
+      {/* =====================================================================
+          DINER-ONLY OVERLAYS (Strictly Unmounted When Restaurant Owner!)
+         ===================================================================== */}
+      {!isOwner && (
+        <>
+          {quickRateTarget && (
+            <QuickRateSheet
+              key={`${quickRateTarget.item.id}-${quickRateTarget.nonce}`}
+              target={{
+                item: quickRateTarget.item,
+                restaurant: quickRateTarget.restaurant,
+              }}
+              sessionUser={sessionUser}
+              onClose={() => setQuickRateTarget(null)}
+              onAuthenticatedDiner={async (user) => {
+                await handleAuthSuccess(user);
+              }}
+              onReviewCreated={handleReviewCreated}
+            />
+          )}
 
-      {/* Keyed Multi-Partner Order Transfer & Direct Checkout Modal */}
-      {handoffState && (
-        <OrderHandoffModal
-          key={handoffState.sessionId}
-          legs={handoffState.legs}
-          strategyTitle={handoffState.strategyTitle}
-          onClose={() => setHandoffState(null)}
-          onDirectOrderPlaced={handleDirectOrderPlaced}
-          onClearOrderedItemsAndClose={handleClearOrderedItemsAndClose}
-        />
-      )}
+          <VenueMenuDrawer
+            restaurant={inspectedVenue}
+            menuItems={db.menuItems}
+            partnerListings={db.partnerListings}
+            winBackCampaigns={db.winBackCampaigns}
+            cartQtyMap={cartQtyMap}
+            onUpdateCartQty={handleUpdateCartQty}
+            onClose={() => setInspectedVenueId(null)}
+            onInspectDish={handleInspectDishFromVenueMenu}
+            onOpenQuickRate={handleOpenQuickRate}
+          />
 
-      {/* Keyed Community Recipe Video Submission Modal */}
-      {submitRecipeState && (
-        <SubmitRecipeModal
-          key={submitRecipeState.nonce}
-          isOpen={true}
-          defaultDishSlug={submitRecipeState.defaultSlug}
-          onClose={() => setSubmitRecipeState(null)}
-          onRecipeCreated={handleRecipeCreated}
-        />
+          <DishDetailReviewDrawer
+            item={inspectedDish}
+            initialTab={inspectedDishState?.initialTab ?? "order"}
+            openNonce={inspectedDishState?.openNonce ?? 0}
+            returnVenue={returnVenue}
+            onBackToVenue={handleBackToVenueMenu}
+            allMenuItems={db.menuItems}
+            allRestaurants={db.restaurants}
+            allReviews={db.dishReviews}
+            allPartnerListings={db.partnerListings}
+            allRecipeVideos={db.recipeVideos}
+            allWinBackCampaigns={db.winBackCampaigns}
+            fulfillmentMode={persistedCart.fulfillmentMode}
+            onChangeFulfillmentMode={(mode) =>
+              writePersistedCart((prev) => ({ ...prev, fulfillmentMode: mode }))
+            }
+            hasDeliveryPass={persistedCart.hasDeliveryPass}
+            onToggleDeliveryPass={() =>
+              writePersistedCart((prev) => ({
+                ...prev,
+                hasDeliveryPass: !prev.hasDeliveryPass,
+              }))
+            }
+            cartQty={inspectedDish ? cartQtyMap.get(inspectedDish.id) ?? 0 : 0}
+            onAddQtyToCart={handleAddQtyToCart}
+            onSelectDish={(nextDish) =>
+              setInspectedDishState((prev) => ({
+                dishId: nextDish.id,
+                initialTab: prev?.initialTab ?? "order",
+                openNonce: prev?.openNonce ?? 1,
+              }))
+            }
+            onInspectVenue={handleInspectVenue}
+            onOpenQuickRate={handleOpenQuickRate}
+            onRecipeUpvoted={handleRecipeUpvoted}
+            onOpenSubmitRecipe={handleRequestSubmitRecipe}
+            onClose={() => {
+              setInspectedDishState(null);
+              setReturnVenueId(null);
+            }}
+          />
+
+          <SmartCartDrawer
+            isOpen={isSmartCartOpen}
+            onClose={() => setIsSmartCartOpen(false)}
+            selectedCity={selectedCity}
+            cartItems={validCartItems}
+            fulfillmentMode={persistedCart.fulfillmentMode}
+            onChangeFulfillmentMode={(mode) =>
+              writePersistedCart((prev) => ({ ...prev, fulfillmentMode: mode }))
+            }
+            hasDeliveryPass={persistedCart.hasDeliveryPass}
+            onToggleDeliveryPass={() =>
+              writePersistedCart((prev) => ({
+                ...prev,
+                hasDeliveryPass: !prev.hasDeliveryPass,
+              }))
+            }
+            selectedStrategy={persistedCart.selectedStrategy}
+            onSelectStrategy={(strategy) =>
+              writePersistedCart((prev) => ({
+                ...prev,
+                selectedStrategy: strategy,
+              }))
+            }
+            selectedSinglePlatform={persistedCart.selectedSinglePlatform}
+            onSelectSinglePlatform={(platform) =>
+              writePersistedCart((prev) => ({
+                ...prev,
+                selectedSinglePlatform: platform,
+              }))
+            }
+            optimization={cartOptimization}
+            allMenuItems={db.menuItems}
+            allRestaurants={db.restaurants}
+            onUpdateQty={handleUpdateCartQty}
+            onClearCart={() =>
+              writePersistedCart((prev) => ({ ...prev, items: [] }))
+            }
+            onLoadDaalParadoxPreset={handleLoadDaalParadoxPreset}
+            onLoadMixedSplitPreset={handleLoadMixedSplitPreset}
+            onProceedToHandoff={(legs, strategyTitle) => {
+              setIsSmartCartOpen(false);
+              setHandoffState({
+                sessionId: Date.now(),
+                legs,
+                strategyTitle,
+              });
+            }}
+          />
+
+          {handoffState && (
+            <OrderHandoffModal
+              key={handoffState.sessionId}
+              legs={handoffState.legs}
+              strategyTitle={handoffState.strategyTitle}
+              sessionUser={sessionUser}
+              onRequireDinerAuth={(resumeOrder) => {
+                setPendingDinerAuthState({
+                  message:
+                    "Sign in with a Diner account to place your 0% commission Direct Order.",
+                  onResume: resumeOrder,
+                });
+                setIsAuthSheetOpen(true);
+              }}
+              onClose={() => setHandoffState(null)}
+              onDirectOrderPlaced={handleDirectOrderPlaced}
+              onClearOrderedItemsAndClose={handleClearOrderedItemsAndClose}
+            />
+          )}
+
+          {submitRecipeState && (
+            <SubmitRecipeModal
+              key={submitRecipeState.nonce}
+              isOpen={true}
+              defaultDishSlug={submitRecipeState.defaultSlug}
+              sessionUser={sessionUser}
+              onClose={() => setSubmitRecipeState(null)}
+              onRecipeCreated={handleRecipeCreated}
+            />
+          )}
+        </>
       )}
     </div>
   );

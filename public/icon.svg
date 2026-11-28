@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="BottomUp App Icon">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1C1917" />
+      <stop offset="100%" stop-color="#292524" />
+    </linearGradient>
+    <linearGradient id="bowl" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#EA580C" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#bg)" />
+  <circle cx="256" cy="148" r="10" fill="#FBBF24" opacity="0.85" />
+  <path
+    d="M256 96l17.6 35.7 39.4 5.7-28.5 27.8 6.7 39.2L256 185.9l-35.2 18.5 6.7-39.2-28.5-27.8 39.4-5.7L256 96z"
+    fill="#FBBF24"
+  />
+  <path
+    d="M116 256h280c0 77.3-62.7 140-140 140S116 333.3 116 256z"
+    fill="url(#bowl)"
+  />
+  <rect x="104" y="236" width="304" height="24" rx="12" fill="#FAF8F5" />
+  <rect x="176" y="408" width="160" height="20" rx="10" fill="#FBBF24" />
+</svg>
