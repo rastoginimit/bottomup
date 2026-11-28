@@ -89,21 +89,43 @@ function validateScore(score: number, label: string): number {
 export async function getDatabaseSnapshot(): Promise<BottomUpDatabase> {
   if (isSupabaseConfigured()) {
     const supabase = getPublicSupabaseClient() ?? getServiceSupabaseClient();
-    if (supabase) {
+    const serviceSupabase = getServiceSupabaseClient() ?? supabase;
+    if (supabase && serviceSupabase) {
       try {
-        const [restaurantsRes, itemsRes, reviewsRes, recipesRes] =
-          await Promise.all([
-            supabase.from("restaurants").select("*"),
-            supabase.from("menu_items").select("*"),
-            supabase
-              .from("dish_reviews")
-              .select("*")
-              .order("created_at", { ascending: false }),
-            supabase
-              .from("recipe_videos")
-              .select("*")
-              .order("created_at", { ascending: false }),
-          ]);
+        const [
+          restaurantsRes,
+          itemsRes,
+          reviewsRes,
+          recipesRes,
+          partnersRes,
+          alertsRes,
+          winBacksRes,
+          directOrdersRes,
+        ] = await Promise.all([
+          supabase.from("restaurants").select("*"),
+          supabase.from("menu_items").select("*"),
+          supabase
+            .from("dish_reviews")
+            .select("*")
+            .order("created_at", { ascending: false }),
+          supabase
+            .from("recipe_videos")
+            .select("*")
+            .order("created_at", { ascending: false }),
+          supabase.from("partner_listings").select("*"),
+          supabase
+            .from("diagnostic_alerts")
+            .select("*")
+            .order("created_at", { ascending: false }),
+          supabase
+            .from("win_back_campaigns")
+            .select("*")
+            .order("launched_at", { ascending: false }),
+          serviceSupabase
+            .from("direct_orders")
+            .select("*")
+            .order("created_at", { ascending: false }),
+        ]);
 
         if (
           !restaurantsRes.error &&
@@ -115,6 +137,90 @@ export async function getDatabaseSnapshot(): Promise<BottomUpDatabase> {
           const localFallback = await readLocalJsonDb();
           return {
             ...localFallback,
+            partnerListings:
+              !partnersRes.error &&
+              partnersRes.data &&
+              partnersRes.data.length > 0
+                ? partnersRes.data.map((pl) => ({
+                    id: pl.id,
+                    menuItemId: pl.menu_item_id,
+                    restaurantId: pl.restaurant_id,
+                    platform: pl.platform,
+                    listedPriceAud: Number(pl.listed_price_aud),
+                    serviceFeePct: Number(pl.service_fee_pct),
+                    deliveryFeeAud: Number(pl.delivery_fee_aud),
+                    smallOrderFeeAud: Number(pl.small_order_fee_aud),
+                    minBasketAud: Number(pl.min_basket_aud),
+                    estimatedEtaMinutes: Number(pl.estimated_eta_minutes),
+                    deepLinkUrl: pl.deep_link_url,
+                    promoNote: pl.promo_note ?? undefined,
+                  }))
+                : localFallback.partnerListings,
+            diagnosticAlerts:
+              !alertsRes.error && alertsRes.data && alertsRes.data.length > 0
+                ? alertsRes.data.map((al) => ({
+                    id: al.id,
+                    restaurantId: al.restaurant_id,
+                    menuItemId: al.menu_item_id,
+                    severity: al.severity,
+                    status: al.status,
+                    title: al.title,
+                    paradoxDelta: Number(al.paradox_delta),
+                    peerBenchmarkRating5km: Number(
+                      al.peer_benchmark_rating_5km
+                    ),
+                    peerCount5km: Number(al.peer_count_5km),
+                    topComplaintTags: al.top_complaint_tags ?? [],
+                    rootCauseHypothesis: al.root_cause_hypothesis,
+                    recommendedFix: al.recommended_fix,
+                    estimatedMonthlyRevenueAtRiskAud: Number(
+                      al.estimated_monthly_revenue_at_risk_aud
+                    ),
+                    resolved: Boolean(al.resolved),
+                    acknowledgedAt: al.acknowledged_at ?? undefined,
+                    resolvedAt: al.resolved_at ?? undefined,
+                    createdAt: al.created_at,
+                  }))
+                : localFallback.diagnosticAlerts,
+            winBackCampaigns:
+              !winBacksRes.error &&
+              winBacksRes.data &&
+              winBacksRes.data.length > 0
+                ? winBacksRes.data.map((wb) => ({
+                    id: wb.id,
+                    restaurantId: wb.restaurant_id,
+                    menuItemId: wb.menu_item_id,
+                    diagnosticAlertId: wb.diagnostic_alert_id ?? undefined,
+                    title: wb.title,
+                    chefNote: wb.chef_note,
+                    voucherType: wb.voucher_type,
+                    voucherValue: Number(wb.voucher_value),
+                    discountPct: Number(wb.discount_pct),
+                    promoCode: wb.promo_code,
+                    targetCohortDescription: wb.target_cohort_description,
+                    targetedReviewerCount: Number(wb.targeted_reviewer_count),
+                    redemptionsCount: Number(wb.redemptions_count),
+                    status: wb.status,
+                    launchedAt: wb.launched_at,
+                  }))
+                : localFallback.winBackCampaigns,
+            directOrders:
+              !directOrdersRes.error &&
+              directOrdersRes.data &&
+              directOrdersRes.data.length > 0
+                ? directOrdersRes.data.map((ord) => ({
+                    id: ord.id,
+                    restaurantId: ord.restaurant_id,
+                    customerName: ord.customer_name,
+                    fulfillmentType: ord.fulfillment_type,
+                    items: ord.items ?? [],
+                    subtotalAud: Number(ord.subtotal_aud),
+                    feeAud: Number(ord.fee_aud),
+                    totalAud: Number(ord.total_aud),
+                    savedVsAggregatorAud: Number(ord.saved_vs_aggregator_aud),
+                    createdAt: ord.created_at,
+                  }))
+                : localFallback.directOrders,
             recipeVideos:
               !recipesRes.error && recipesRes.data && recipesRes.data.length > 0
                 ? recipesRes.data.map((rv) => ({
