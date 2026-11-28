@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireDinerSession } from "@/lib/auth";
 import { createDishReview } from "@/lib/db/repository";
 import {
   enforceRateLimit,
@@ -13,6 +14,7 @@ export async function POST(request: NextRequest) {
   try {
     verifySameOrigin(request);
     enforceRateLimit(request, "reviews:create", 15, 60_000);
+    const sessionUser = await requireDinerSession(request);
 
     const body = await readBoundedJson<Partial<CreateReviewInput>>(
       request,
@@ -27,7 +29,10 @@ export async function POST(request: NextRequest) {
 
     const result = await createDishReview({
       menuItemId: body.menuItemId,
-      reviewerName: String(body.reviewerName ?? "Local Foodie"),
+      reviewerUserId: sessionUser.id,
+      reviewerName: sessionUser.displayName,
+      reviewerHandle: sessionUser.handle,
+      avatarInitials: sessionUser.avatarInitials,
       rating,
       tasteScore:
         body.tasteScore !== undefined ? Number(body.tasteScore) : rating,

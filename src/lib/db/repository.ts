@@ -19,12 +19,15 @@ import {
   resetLocalJsonDb,
   writeLocalJsonDb,
 } from "@/lib/db/json-store";
+import { SEED_APP_USERS } from "@/lib/db/seed";
 import {
   getPublicSupabaseClient,
   getServiceSupabaseClient,
   isSupabaseConfigured,
 } from "@/lib/db/supabase-client";
 import {
+  AppUser,
+  AustralianCity,
   BottomUpDatabase,
   CartItem,
   CreateDirectOrderInput,
@@ -39,12 +42,14 @@ import {
   LaunchWinBackResult,
   OrderChannel,
   PartnerListing,
+  PublicSessionUser,
   RecipeFormatBadge,
   RecipeVideo,
   Restaurant,
   UpdateDiagnosticAlertInput,
   UpdateDirectConfigInput,
   UpdateDirectConfigResult,
+  UserRole,
   WinBackCampaign,
 } from "@/types/domain";
 
@@ -313,6 +318,7 @@ export async function getDatabaseSnapshot(): Promise<BottomUpDatabase> {
               id: rev.id,
               menuItemId: rev.menu_item_id,
               restaurantId: rev.restaurant_id,
+              reviewerUserId: rev.reviewer_user_id ?? null,
               reviewerName: rev.reviewer_name,
               reviewerHandle: rev.reviewer_handle,
               avatarInitials: rev.avatar_initials,
@@ -337,6 +343,224 @@ export async function getDatabaseSnapshot(): Promise<BottomUpDatabase> {
   }
 
   return readLocalJsonDb();
+}
+
+function mapSupabaseAppUserRow(row: Record<string, unknown>): AppUser | null {
+  const role: UserRole =
+    row.role === "restaurant_owner" ? "restaurant_owner" : "diner";
+  const homeCity: AustralianCity =
+    row.home_city === "Melbourne" ? "Melbourne" : "Sydney";
+  const managedRestaurantId =
+    typeof row.managed_restaurant_id === "string" &&
+    row.managed_restaurant_id.length > 0
+      ? row.managed_restaurant_id
+      : null;
+
+  if (
+    typeof row.id !== "string" ||
+    typeof row.username !== "string" ||
+    typeof row.password_hash !== "string"
+  ) {
+    return null;
+  }
+
+  return {
+    id: row.id,
+    username: row.username,
+    email: typeof row.email === "string" ? row.email : `${row.username}@bottomup.com.au`,
+    displayName:
+      typeof row.display_name === "string" ? row.display_name : row.username,
+    handle:
+      typeof row.handle === "string" ? row.handle : `@${row.username}`,
+    avatarInitials:
+      typeof row.avatar_initials === "string"
+        ? row.avatar_initials
+        : makeInitials(String(row.display_name ?? row.username)),
+    passwordHash: row.password_hash,
+    role,
+    homeCity,
+    managedRestaurantId,
+    bio: typeof row.bio === "string" ? row.bio : undefined,
+    createdAt:
+      typeof row.created_at === "string"
+        ? row.created_at
+        : new Date().toISOString(),
+  };
+}
+
+/**
+ * Looks up an AppUser by username, email, or @handle against Supabase `app_users`
+ * (via service role), seamlessly falling back to local JSON / `SEED_APP_USERS`
+ * if migration `002_auth_and_seed_users.sql` has not been applied yet.
+ */
+export async function findAppUserByIdentifier(
+  identifier: string
+): Promise<AppUser | null> {
+  const clean = identifier.trim().toLowerCase();
+  if (!clean || !/^[a-z0-9_.@-]{2,160}$/.test(clean)) {
+    return null;
+  }
+
+  if (isSupabaseConfigured()) {
+    const serviceSupabase = getServiceSupabaseClient();
+    if (serviceSupabase) {
+      try {
+        if (clean.includes("@") && !clean.startsWith("@")) {
+          const { data, error } = await serviceSupabase
+            .from("app_users")
+            .select("*")
+            .eq("email", clean)
+            .maybeSingle();
+          if (!error && data) {
+            const mapped = mapSupabaseAppUserRow(data as Record<string, unknown>);
+            if (mapped) return mapped;
+          }
+        } else if (clean.startsWith("@")) {
+          const { data, error } = await serviceSupabase
+            .from("app_users")
+            .select("*")
+            .eq("handle", clean)
+            .maybeSingle();
+          if (!error && data) {
+            const mapped = mapSupabaseAppUserRow(data as Record<string, unknown>);
+            if (mapped) return mapped;
+          }
+        } else {
+          const { data: byUsername, error: userErr } = await serviceSupabase
+            .from("app_users")
+            .select("*")
+            .eq("username", clean)
+            .maybeSingle();
+          if (!userErr && byUsername) {
+            const mapped = mapSupabaseAppUserRow(
+              byUsername as Record<string, unknown>
+            );
+            if (mapped) return mapped;
+          }
+
+          const { data: byHandle, error: handleErr } = await serviceSupabase
+            .from("app_users")
+            .select("*")
+            .eq("handle", `@${clean}`)
+            .maybeSingle();
+          if (!handleErr && byHandle) {
+            const mapped = mapSupabaseAppUserRow(
+              byHandle as Record<string, unknown>
+            );
+            if (mapped) return mapped;
+          }
+        }
+      } catch {
+        // Fall through cleanly to local / seed user store
+      }
+    }
+  }
+
+  const localDb = await readLocalJsonDb();
+  const pool =
+    Array.isArray(localDb.appUsers) && localDb.appUsers.length > 0
+      ? localDb.appUsers
+      : SEED_APP_USERS;
+
+  const handleCandidate = clean.startsWith("@") ? clean : `@${clean}`;
+  return (
+    pool.find(
+      (u) =>
+        u.username.toLowerCase() === clean ||
+        u.email.toLowerCase() === clean ||
+        u.handle.toLowerCase() === handleCandidate ||
+        u.id.toLowerCase() === clean
+    ) ??
+    SEED_APP_USERS.find(
+      (u) =>
+        u.username.toLowerCase() === clean ||
+        u.email.toLowerCase() === clean ||
+        u.handle.toLowerCase() === handleCandidate ||
+        u.id.toLowerCase() === clean
+    ) ??
+    null
+  );
+}
+
+/**
+ * Enforces strict multi-tenant & role-based data scoping before any database
+ * snapshot is returned to the client (`GET /api/state`, SSR `page.tsx`, `POST /api/demo/reset`):
+ * - Always strips `appUsers` (`passwordHash`) so credentials never leave the server.
+ * - Guests & Diners receive `diagnosticAlerts: []` and `directOrders: []`.
+ * - Restaurant Owners receive ONLY `diagnosticAlerts` and `directOrders` for `user.managedRestaurantId`.
+ */
+export function scopeDatabaseSnapshotForSession(
+  snapshot: BottomUpDatabase,
+  sessionUser: PublicSessionUser | null
+): BottomUpDatabase {
+  const isOwnerWithVenue =
+    sessionUser?.role === "restaurant_owner" &&
+    Boolean(sessionUser.managedRestaurantId);
+
+  return {
+    ...snapshot,
+    appUsers: [],
+    diagnosticAlerts: isOwnerWithVenue
+      ? snapshot.diagnosticAlerts.filter(
+          (r) => r.restaurantId === sessionUser.managedRestaurantId
+        )
+      : [],
+    directOrders: isOwnerWithVenue
+      ? snapshot.directOrders.filter(
+          (r) => r.restaurantId === sessionUser.managedRestaurantId
+        )
+      : [],
+    sessionUser,
+  };
+}
+
+export async function getDiagnosticAlertById(
+  alertId: string
+): Promise<DiagnosticAlert | null> {
+  if (!alertId || alertId.length > 80) {
+    return null;
+  }
+
+  if (isSupabaseConfigured()) {
+    const client = getServiceSupabaseClient() ?? getPublicSupabaseClient();
+    if (client) {
+      try {
+        const { data, error } = await client
+          .from("diagnostic_alerts")
+          .select("*")
+          .eq("id", alertId)
+          .maybeSingle();
+        if (!error && data) {
+          return {
+            id: data.id,
+            restaurantId: data.restaurant_id,
+            menuItemId: data.menu_item_id,
+            severity: data.severity,
+            status: data.status,
+            title: data.title,
+            paradoxDelta: Number(data.paradox_delta),
+            peerBenchmarkRating5km: Number(data.peer_benchmark_rating_5km),
+            peerCount5km: Number(data.peer_count_5km),
+            topComplaintTags: data.top_complaint_tags ?? [],
+            rootCauseHypothesis: data.root_cause_hypothesis,
+            recommendedFix: data.recommended_fix,
+            estimatedMonthlyRevenueAtRiskAud: Number(
+              data.estimated_monthly_revenue_at_risk_aud
+            ),
+            resolved: Boolean(data.resolved),
+            acknowledgedAt: data.acknowledged_at ?? undefined,
+            resolvedAt: data.resolved_at ?? undefined,
+            createdAt: data.created_at,
+          };
+        }
+      } catch {
+        // Fall through to local JSON lookup
+      }
+    }
+  }
+
+  const db = await readLocalJsonDb();
+  return db.diagnosticAlerts.find((a) => a.id === alertId) ?? null;
 }
 
 export async function createDishReview(
@@ -368,7 +592,7 @@ export async function createDishReview(
     "Spice accuracy score"
   );
 
-  const rawReviewerName = input.reviewerName.trim();
+  const rawReviewerName = (input.reviewerName ?? "").trim();
   if (rawReviewerName.length > 80) {
     throw new ValidationError(
       "Reviewer name must be 80 characters or fewer.",
@@ -376,6 +600,13 @@ export async function createDishReview(
     );
   }
   const reviewerName = rawReviewerName || "Local Foodie";
+  const reviewerHandle = input.reviewerHandle?.trim()
+    ? input.reviewerHandle.trim().slice(0, 60)
+    : makeHandle(reviewerName);
+  const avatarInitials = input.avatarInitials?.trim()
+    ? input.avatarInitials.trim().slice(0, 4).toUpperCase()
+    : makeInitials(reviewerName);
+  const reviewerUserId = input.reviewerUserId ?? null;
 
   const comment = input.comment.trim();
   if (comment.length < 6) {
@@ -408,9 +639,10 @@ export async function createDishReview(
     id: `rev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     menuItemId: targetItem.id,
     restaurantId: targetItem.restaurantId,
+    reviewerUserId,
     reviewerName,
-    reviewerHandle: makeHandle(reviewerName),
-    avatarInitials: makeInitials(reviewerName),
+    reviewerHandle,
+    avatarInitials,
     rating,
     tasteScore,
     portionScore,
@@ -456,14 +688,14 @@ export async function createDishReview(
     dishReviews: [newReview, ...db.dishReviews],
   });
 
-  // Mirror write to Supabase when configured (least-privilege insert + optional service tag sync)
+  // Mirror write to Supabase when configured (includes `reviewer_user_id` with graceful pre-migration fallback)
   if (isSupabaseConfigured()) {
     const publicOrService =
       getPublicSupabaseClient() ?? getServiceSupabaseClient();
     const serviceClient = getServiceSupabaseClient();
     if (publicOrService) {
       try {
-        await publicOrService.from("dish_reviews").insert({
+        const baseReviewRow = {
           id: newReview.id,
           menu_item_id: newReview.menuItemId,
           restaurant_id: newReview.restaurantId,
@@ -481,7 +713,24 @@ export async function createDishReview(
           verified_order: newReview.verifiedOrder,
           helpful_count: newReview.helpfulCount,
           created_at: newReview.createdAt,
-        });
+        };
+
+        const writeClient = serviceClient ?? publicOrService;
+        if (newReview.reviewerUserId) {
+          const { error: insertWithUserErr } = await writeClient
+            .from("dish_reviews")
+            .insert({
+              ...baseReviewRow,
+              reviewer_user_id: newReview.reviewerUserId,
+            });
+          if (insertWithUserErr) {
+            // Retry cleanly without `reviewer_user_id` if migration `002` has not been run yet
+            await publicOrService.from("dish_reviews").insert(baseReviewRow);
+          }
+        } else {
+          await publicOrService.from("dish_reviews").insert(baseReviewRow);
+        }
+
         if (serviceClient) {
           await serviceClient
             .from("menu_items")
@@ -1212,12 +1461,17 @@ export async function launchWinBackCampaign(
     throw new ValidationError("Restaurant not found.", 404);
   }
 
-  const itemIdx = db.menuItems.findIndex(
-    (m) => m.id === input.menuItemId && m.restaurantId === venue.id
-  );
-  if (itemIdx === -1) {
-    throw new ValidationError("Menu item not found for this restaurant.", 404);
+  const rawItemIdx = db.menuItems.findIndex((m) => m.id === input.menuItemId);
+  if (rawItemIdx === -1) {
+    throw new ValidationError("Menu item not found.", 404);
   }
+  if (db.menuItems[rawItemIdx].restaurantId !== venue.id) {
+    throw new ValidationError(
+      "Forbidden: Selected menu item belongs to a different restaurant.",
+      403
+    );
+  }
+  const itemIdx = rawItemIdx;
 
   const changelog = input.recipeUpdateChangelog.trim();
   if (changelog.length < 10) {
@@ -1407,7 +1661,9 @@ export async function launchWinBackCampaign(
   return {
     campaign: newCampaign,
     updatedMenuItem,
-    diagnosticAlerts: nextDiagnosticAlerts,
+    diagnosticAlerts: nextDiagnosticAlerts.filter(
+      (alert) => alert.restaurantId === venue.id
+    ),
   };
 }
 

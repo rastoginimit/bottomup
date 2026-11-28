@@ -2,6 +2,37 @@ export type AustralianCity = "Sydney" | "Melbourne";
 export type CityFilter = "All Australia" | AustralianCity;
 export type AustralianState = "NSW" | "VIC";
 
+export type UserRole = "diner" | "restaurant_owner";
+
+export interface PublicSessionUser {
+  id: string;
+  username: string;
+  email: string;
+  displayName: string;
+  handle: string;
+  avatarInitials: string;
+  role: UserRole;
+  homeCity: AustralianCity;
+  managedRestaurantId: string | null;
+  bio?: string;
+}
+
+export interface AppUser extends PublicSessionUser {
+  passwordHash: string;
+  createdAt: string;
+}
+
+export interface LoginInput {
+  identifier: string;
+  password: string;
+}
+
+export interface AuthSessionResponse {
+  ok: boolean;
+  authenticated: boolean;
+  user: PublicSessionUser | null;
+}
+
 export type DietaryTag =
   | "Vegetarian"
   | "Vegan"
@@ -121,6 +152,7 @@ export interface DishReview {
   id: string;
   menuItemId: string;
   restaurantId: string;
+  reviewerUserId?: string | null;
   reviewerName: string;
   reviewerHandle: string;
   avatarInitials: string;
@@ -437,6 +469,7 @@ export interface CreateDirectOrderInput {
 
 export interface BottomUpDatabase {
   schemaVersion: number;
+  appUsers: AppUser[];
   restaurants: Restaurant[];
   menuItems: MenuItem[];
   dishReviews: DishReview[];
@@ -445,12 +478,16 @@ export interface BottomUpDatabase {
   diagnosticAlerts: DiagnosticAlert[];
   winBackCampaigns: WinBackCampaign[];
   directOrders: DirectOrderRecord[];
+  sessionUser?: PublicSessionUser | null;
   lastUpdatedAt: string;
 }
 
 export interface CreateReviewInput {
   menuItemId: string;
-  reviewerName: string;
+  reviewerUserId?: string | null;
+  reviewerName?: string;
+  reviewerHandle?: string;
+  avatarInitials?: string;
   rating: number;
   tasteScore: number;
   portionScore: number;

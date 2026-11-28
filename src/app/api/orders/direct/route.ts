@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireDinerSession } from "@/lib/auth";
 import { createDirectOrder } from "@/lib/db/repository";
 import {
   enforceRateLimit,
@@ -13,6 +14,7 @@ export async function POST(request: NextRequest) {
   try {
     verifySameOrigin(request);
     enforceRateLimit(request, "orders:direct", 12, 60_000);
+    const sessionUser = await requireDinerSession(request);
 
     const body = await readBoundedJson<Partial<CreateDirectOrderInput>>(
       request,
@@ -26,9 +28,12 @@ export async function POST(request: NextRequest) {
     const fulfillmentMode: FulfillmentMode =
       body.fulfillmentMode === "Pickup" ? "Pickup" : "Delivery";
 
+    const providedCustomerName =
+      typeof body.customerName === "string" ? body.customerName.trim() : "";
+
     const order = await createDirectOrder({
       restaurantId: body.restaurantId,
-      customerName: String(body.customerName ?? "Local Diner"),
+      customerName: providedCustomerName || sessionUser.displayName,
       fulfillmentMode,
       items: Array.isArray(body.items) ? body.items : [],
     });

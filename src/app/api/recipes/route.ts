@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireDinerSession } from "@/lib/auth";
 import { createRecipeVideo } from "@/lib/db/repository";
 import {
   enforceRateLimit,
@@ -13,6 +14,7 @@ export async function POST(request: NextRequest) {
   try {
     verifySameOrigin(request);
     enforceRateLimit(request, "recipes:create", 10, 60_000);
+    const sessionUser = await requireDinerSession(request);
 
     const body = await readBoundedJson<Partial<CreateRecipeVideoInput>>(
       request,
@@ -23,13 +25,18 @@ export async function POST(request: NextRequest) {
       throw new ValidationError("videoUrl is required.", 400);
     }
 
+    const providedCreatorName =
+      typeof body.creatorName === "string" ? body.creatorName.trim() : "";
+    const providedCreatorHandle =
+      typeof body.creatorHandle === "string" ? body.creatorHandle.trim() : "";
+
     const recipe = await createRecipeVideo({
       videoUrl: body.videoUrl,
       canonicalDishSlug: String(body.canonicalDishSlug ?? "daal-makhni"),
       canonicalDishName: body.canonicalDishName,
       title: String(body.title ?? ""),
-      creatorName: String(body.creatorName ?? "Local Creator"),
-      creatorHandle: body.creatorHandle,
+      creatorName: providedCreatorName || sessionUser.displayName,
+      creatorHandle: providedCreatorHandle || sessionUser.handle,
       creatorRole: body.creatorRole,
       creatorType:
         body.creatorType === "Chef" ||

@@ -36,6 +36,25 @@ CREATE TABLE IF NOT EXISTS public.restaurants (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS public.app_users (
+  id TEXT PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE CHECK (username ~ '^[a-z0-9_]{3,40}$'),
+  email TEXT NOT NULL UNIQUE CHECK (char_length(email) BETWEEN 5 AND 160),
+  display_name TEXT NOT NULL CHECK (char_length(display_name) BETWEEN 1 AND 80),
+  handle TEXT NOT NULL UNIQUE CHECK (handle ~ '^@[a-z0-9_]{2,40}$'),
+  avatar_initials TEXT NOT NULL CHECK (char_length(avatar_initials) BETWEEN 1 AND 4),
+  password_hash TEXT NOT NULL CHECK (password_hash ~ '^scrypt:[0-9]+:[0-9]+:[0-9]+:[0-9a-f]+:[0-9a-f]+$'),
+  role TEXT NOT NULL CHECK (role IN ('diner', 'restaurant_owner')),
+  home_city TEXT NOT NULL DEFAULT 'Sydney' CHECK (home_city IN ('Sydney', 'Melbourne')),
+  managed_restaurant_id TEXT REFERENCES public.restaurants(id) ON DELETE RESTRICT,
+  bio TEXT CHECK (bio IS NULL OR char_length(bio) <= 280),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT app_users_role_restaurant_check CHECK (
+    (role = 'diner' AND managed_restaurant_id IS NULL)
+    OR (role = 'restaurant_owner' AND managed_restaurant_id IS NOT NULL)
+  )
+);
+
 CREATE TABLE IF NOT EXISTS public.menu_items (
   id TEXT PRIMARY KEY,
   restaurant_id TEXT NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
@@ -74,6 +93,7 @@ CREATE TABLE IF NOT EXISTS public.dish_reviews (
   id TEXT PRIMARY KEY DEFAULT ('rev_' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 12)),
   menu_item_id TEXT NOT NULL REFERENCES public.menu_items(id) ON DELETE CASCADE,
   restaurant_id TEXT NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  reviewer_user_id TEXT REFERENCES public.app_users(id) ON DELETE SET NULL,
   reviewer_name TEXT NOT NULL CHECK (char_length(reviewer_name) BETWEEN 1 AND 80),
   reviewer_handle TEXT NOT NULL CHECK (char_length(reviewer_handle) BETWEEN 2 AND 60),
   avatar_initials TEXT NOT NULL CHECK (char_length(avatar_initials) BETWEEN 1 AND 4),
@@ -205,10 +225,13 @@ CREATE TABLE IF NOT EXISTS public.win_back_campaigns (
 -- ----------------------------------------------------------------------------
 
 CREATE INDEX IF NOT EXISTS idx_restaurants_city ON public.restaurants(city);
+CREATE INDEX IF NOT EXISTS idx_app_users_role ON public.app_users(role);
+CREATE INDEX IF NOT EXISTS idx_app_users_managed_restaurant ON public.app_users(managed_restaurant_id) WHERE managed_restaurant_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_menu_items_canonical_slug ON public.menu_items(canonical_dish_slug);
 CREATE INDEX IF NOT EXISTS idx_menu_items_restaurant_id ON public.menu_items(restaurant_id);
 CREATE INDEX IF NOT EXISTS idx_menu_items_dish_rating ON public.menu_items(dish_rating DESC);
 CREATE INDEX IF NOT EXISTS idx_dish_reviews_menu_item_id ON public.dish_reviews(menu_item_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_dish_reviews_reviewer_user_id ON public.dish_reviews(reviewer_user_id) WHERE reviewer_user_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_partner_listings_menu_item ON public.partner_listings(menu_item_id);
 CREATE INDEX IF NOT EXISTS idx_recipe_videos_canonical_slug ON public.recipe_videos(canonical_dish_slug);
 
@@ -341,6 +364,7 @@ EXECUTE FUNCTION public.recalculate_menu_item_aggregates();
 -- ----------------------------------------------------------------------------
 
 ALTER TABLE public.restaurants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.menu_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.dish_reviews ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.partner_listings ENABLE ROW LEVEL SECURITY;
@@ -402,6 +426,11 @@ CREATE POLICY "Bounded insert recipe_videos"
   );
 
 -- Privileged mutations restricted strictly to server-verified service_role
+CREATE POLICY "Service role manage app_users"
+  ON public.app_users FOR ALL
+  USING (auth.role() = 'service_role')
+  WITH CHECK (auth.role() = 'service_role');
+
 CREATE POLICY "Service role manage restaurants"
   ON public.restaurants FOR UPDATE
   USING (auth.role() = 'service_role')

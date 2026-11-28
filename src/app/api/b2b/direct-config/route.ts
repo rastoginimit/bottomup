@@ -1,18 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireRestaurantOwnerSession } from "@/lib/auth";
 import { updateRestaurantDirectConfig } from "@/lib/db/repository";
 import {
-  authorizeB2BMutation,
   enforceRateLimit,
   readBoundedJson,
   safeErrorResponse,
   ValidationError,
+  verifySameOrigin,
 } from "@/lib/security";
 import { UpdateDirectConfigInput } from "@/types/domain";
 
 export async function PATCH(request: NextRequest) {
   try {
-    authorizeB2BMutation(request);
+    verifySameOrigin(request);
     enforceRateLimit(request, "b2b:direct-config", 15, 60_000);
+    await requireRestaurantOwnerSession(undefined, request);
 
     const body = await readBoundedJson<Partial<UpdateDirectConfigInput>>(
       request,
@@ -22,6 +24,8 @@ export async function PATCH(request: NextRequest) {
     if (!body.restaurantId || typeof body.restaurantId !== "string") {
       throw new ValidationError("restaurantId is required.", 400);
     }
+
+    await requireRestaurantOwnerSession(body.restaurantId, request);
 
     const result = await updateRestaurantDirectConfig({
       restaurantId: body.restaurantId,

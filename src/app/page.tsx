@@ -1,6 +1,10 @@
 import React, { Suspense } from "react";
 import { connection } from "next/server";
-import { getDatabaseSnapshot } from "@/lib/db/repository";
+import { getOptionalSessionUser } from "@/lib/auth";
+import {
+  getDatabaseSnapshot,
+  scopeDatabaseSnapshotForSession,
+} from "@/lib/db/repository";
 import { BottomUpExplorer } from "@/components/BottomUpExplorer";
 
 function ExplorerShellSkeleton() {
@@ -31,7 +35,11 @@ function ExplorerShellSkeleton() {
 
 async function LiveDatabaseExplorer() {
   await connection();
-  const initialData = await getDatabaseSnapshot();
+  const [rawSnapshot, sessionUser] = await Promise.all([
+    getDatabaseSnapshot(),
+    getOptionalSessionUser(),
+  ]);
+  const initialData = scopeDatabaseSnapshotForSession(rawSnapshot, sessionUser);
   return <BottomUpExplorer initialData={initialData} />;
 }
 

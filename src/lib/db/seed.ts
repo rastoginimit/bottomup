@@ -1,5 +1,6 @@
 import { recalculateMenuItemAggregates, roundToCents } from "@/lib/domain-math";
 import {
+  AppUser,
   BottomUpDatabase,
   DiagnosticAlert,
   DirectOrderRecord,
@@ -2438,6 +2439,84 @@ const SEED_DIRECT_ORDERS: DirectOrderRecord[] = [
   },
 ];
 
+export const SEED_APP_USERS: AppUser[] = [
+  {
+    id: "dummy_diner_1",
+    username: "dummy_diner_1",
+    email: "maya.lin@bottomup.com.au",
+    displayName: "Maya Lin",
+    handle: "@maya_melb",
+    avatarInitials: "ML",
+    passwordHash:
+      "scrypt:16384:8:1:3b989e78b16b03254ea018302896b155:f74a15c52530b009bedff1b1c14b9e5940996ab1db381a8e1c77bf0e6dab9194de044828dbc52d55b23bdc23c29e426694e27678b31e08d5becd0ca5fd90358d",
+    role: "diner",
+    homeCity: "Melbourne",
+    managedRestaurantId: null,
+    bio: "Carlton & CBD spice hunter tracking Melbourne's best slow-cooked bowls.",
+    createdAt: "2026-11-01T00:00:00.000Z",
+  },
+  {
+    id: "dummy_diner_2",
+    username: "dummy_diner_2",
+    email: "liam.patel@bottomup.com.au",
+    displayName: "Liam Patel",
+    handle: "@liam_syd",
+    avatarInitials: "LP",
+    passwordHash:
+      "scrypt:16384:8:1:d319b5d1782e04aba5622f943d45e675:b68ccdfd518be8dc62c3491e2af55e92b19d7e3f424efcad607c2b1af16691e83de6db4966f2c2557006a9d16178bae0bc7a52db551c63e9405c9acfff4748fc",
+    role: "diner",
+    homeCity: "Sydney",
+    managedRestaurantId: null,
+    bio: "Inner-Sydney regular comparing Surry Hills, Glebe & Newtown plates.",
+    createdAt: "2026-11-01T00:05:00.000Z",
+  },
+  {
+    id: "dummy_restaurant_1",
+    username: "dummy_restaurant_1",
+    email: "kabir@crownspice.com.au",
+    displayName: "Chef Kabir — Crown St Spice Room",
+    handle: "@crown_spice_owner",
+    avatarInitials: "CK",
+    passwordHash:
+      "scrypt:16384:8:1:53c16aa4291a13def2aadd7a0805fadb:3f322081f795559cce96f1f7d9b006c7e4296a2851ae7d884046580def3da72af258ad0e943338df186bc071062fb83b4683240d586c76516f74b1302b3a8e69",
+    role: "restaurant_owner",
+    homeCity: "Sydney",
+    managedRestaurantId: "rest-crown-spice",
+    bio: "Owner & Executive Chef at Crown St Spice Room, Surry Hills NSW.",
+    createdAt: "2026-11-01T00:10:00.000Z",
+  },
+  {
+    id: "dummy_restaurant_2",
+    username: "dummy_restaurant_2",
+    email: "devika@flinderspavilion.com.au",
+    displayName: "Chef Devika — Flinders Lane Pavilion",
+    handle: "@flinders_pavilion",
+    avatarInitials: "CD",
+    passwordHash:
+      "scrypt:16384:8:1:0655f8743369fd4927bb18f39bd9e390:393050badaf1708e651b9695c499a9072478c4b769b7ecc759a4371ec476785137cd26155b11a68a973c5b1185d0c811fa56952918a1962796107fdc17d9b375",
+    role: "restaurant_owner",
+    homeCity: "Melbourne",
+    managedRestaurantId: "rest-flinders-pavilion",
+    bio: "Culinary Director at Flinders Lane Pavilion, Melbourne CBD VIC.",
+    createdAt: "2026-11-01T00:15:00.000Z",
+  },
+  {
+    id: "dummy_restaurant_3",
+    username: "dummy_restaurant_3",
+    email: "rohan@oxfordmoderne.com.au",
+    displayName: "Chef Rohan — Oxford Moderne Indian",
+    handle: "@oxford_moderne",
+    avatarInitials: "CR",
+    passwordHash:
+      "scrypt:16384:8:1:03f02e6e840825ca06ddc4a458956a6b:25c0536f7b90b954bab7bcd44b77adb1453cc2096a4a9b99a1c5c436f0c8f75e3bc80f898077184bc03fbaac027544cd3dc99135516ff41c9a6cd52bbff5df9e",
+    role: "restaurant_owner",
+    homeCity: "Sydney",
+    managedRestaurantId: "rest-oxford-moderne",
+    bio: "Chef-Partner at Oxford Moderne Indian, Darlinghurst NSW.",
+    createdAt: "2026-11-01T00:20:00.000Z",
+  },
+];
+
 export function createSeedDatabase(): BottomUpDatabase {
   const allReviews: DishReview[] = [];
   const computedMenuItems: MenuItem[] = [];
@@ -2484,7 +2563,8 @@ export function createSeedDatabase(): BottomUpDatabase {
   const partnerListings = buildPartnerListings(computedMenuItems, RESTAURANTS);
 
   return {
-    schemaVersion: 4,
+    schemaVersion: 5,
+    appUsers: SEED_APP_USERS,
     restaurants: RESTAURANTS,
     menuItems: computedMenuItems,
     dishReviews: allReviews,
