@@ -23,6 +23,7 @@ import {
   getYouTubeNoCookieEmbedUrl,
   scaleIngredientAmount,
 } from "@/lib/recipe-utils";
+import { toSafeExternalHttpsUrl } from "@/lib/url-safety";
 import { MenuItem, RecipeVideo, Restaurant } from "@/types/domain";
 
 interface RecipeVideoCardProps {
@@ -53,6 +54,7 @@ export function RecipeVideoCard({
   const [hasUpvotedLocally, setHasUpvotedLocally] = useState(false);
 
   const embedUrl = getYouTubeNoCookieEmbedUrl(recipe.youtubeVideoId);
+  const safeVideoUrl = toSafeExternalHttpsUrl(recipe.videoUrl);
   const totalMinutes = recipe.prepTimeMinutes + recipe.cookTimeMinutes;
 
   const localUnitBenchmarkAud =
@@ -113,6 +115,8 @@ export function RecipeVideoCard({
             <iframe
               src={`${embedUrl}&autoplay=1`}
               title={recipe.title}
+              referrerPolicy="strict-origin-when-cross-origin"
+              sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
               allowFullScreen
               className="h-full w-full border-0"
@@ -181,15 +185,19 @@ export function RecipeVideoCard({
                   </button>
                 ) : null}
 
-                <a
-                  href={recipe.videoUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-xl bg-white/15 px-3 py-2 text-xs font-semibold text-white hover:bg-white/25 border border-white/20 transition-colors"
-                >
-                  <span>{embedUrl ? "Source" : `Watch on ${recipe.videoPlatform}`}</span>
-                  <ExternalLink className="h-3 w-3" />
-                </a>
+                {safeVideoUrl && (
+                  <a
+                    href={safeVideoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-xl bg-white/15 px-3 py-2 text-xs font-semibold text-white hover:bg-white/25 border border-white/20 transition-colors"
+                  >
+                    <span>
+                      {embedUrl ? "Source" : `Watch on ${recipe.videoPlatform}`}
+                    </span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
               </div>
             </div>
           </div>

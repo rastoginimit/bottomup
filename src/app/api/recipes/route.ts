@@ -1,16 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createRecipeVideo } from "@/lib/db/repository";
+import {
+  enforceRateLimit,
+  readBoundedJson,
+  safeErrorResponse,
+  ValidationError,
+  verifySameOrigin,
+} from "@/lib/security";
 import { CreateRecipeVideoInput } from "@/types/domain";
 
 export async function POST(request: NextRequest) {
   try {
-    const body = (await request.json()) as Partial<CreateRecipeVideoInput>;
+    verifySameOrigin(request);
+    enforceRateLimit(request, "recipes:create", 10, 60_000);
+
+    const body = await readBoundedJson<Partial<CreateRecipeVideoInput>>(
+      request,
+      24_576
+    );
 
     if (!body.videoUrl || typeof body.videoUrl !== "string") {
-      return NextResponse.json(
-        { ok: false, error: "videoUrl is required." },
-        { status: 400 }
-      );
+      throw new ValidationError("videoUrl is required.", 400);
     }
 
     const recipe = await createRecipeVideo({
@@ -34,12 +44,15 @@ export async function POST(request: NextRequest) {
         body.difficulty === "Masterclass"
           ? body.difficulty
           : "Easy Weeknight",
-      prepTimeMinutes: Number(body.prepTimeMinutes ?? 15),
-      cookTimeMinutes: Number(body.cookTimeMinutes ?? 25),
-      servings: Number(body.servings ?? 4),
-      estimatedHomeCostPerServeAud: Number(
-        body.estimatedHomeCostPerServeAud ?? 5.5
-      ),
+      prepTimeMinutes:
+        body.prepTimeMinutes !== undefined ? Number(body.prepTimeMinutes) : 15,
+      cookTimeMinutes:
+        body.cookTimeMinutes !== undefined ? Number(body.cookTimeMinutes) : 25,
+      servings: body.servings !== undefined ? Number(body.servings) : 4,
+      estimatedHomeCostPerServeAud:
+        body.estimatedHomeCostPerServeAud !== undefined
+          ? Number(body.estimatedHomeCostPerServeAud)
+          : 5.5,
       hookLine: String(body.hookLine ?? ""),
       australianGrocerTip: String(body.australianGrocerTip ?? ""),
       chefSecretTip: String(body.chefSecretTip ?? ""),
@@ -49,8 +62,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ ok: true, recipe }, { status: 201 });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to submit recipe video.";
-    return NextResponse.json({ ok: false, error: message }, { status: 400 });
+    return safeErrorResponse(err, "Failed to submit recipe video.");
   }
 }

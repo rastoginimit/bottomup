@@ -35,6 +35,7 @@ import {
   get5kmDishBenchmarks,
   roundToCents,
 } from "@/lib/domain-math";
+import { toSafeExternalHttpsUrl } from "@/lib/url-safety";
 import {
   CityFilter,
   CONSTRUCTIVE_SENTIMENT_TAGS,
@@ -1049,6 +1050,10 @@ export function DishDetailReviewDrawer({
                       );
                     }
 
+                    const safeDeepLinkUrl = toSafeExternalHttpsUrl(
+                      opt.deepLinkUrl
+                    );
+
                     return (
                       <div
                         key={opt.platform}
@@ -1121,6 +1126,19 @@ export function DishDetailReviewDrawer({
                                 </span>
                               )}
                             </div>
+
+                            {opt.promoNote && (
+                              <div
+                                className={`mt-1.5 inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
+                                  opt.isZeroCommission
+                                    ? "bg-emerald-100/90 text-emerald-950 border border-emerald-300/80"
+                                    : "bg-stone-100 text-stone-600"
+                                }`}
+                              >
+                                <Tag className="h-3 w-3 shrink-0" />
+                                <span>{opt.promoNote}</span>
+                              </div>
+                            )}
                           </div>
 
                           <div className="flex items-center gap-3 ml-auto">
@@ -1143,9 +1161,9 @@ export function DishDetailReviewDrawer({
                               >
                                 <span>Order Direct</span>
                               </button>
-                            ) : (
+                            ) : safeDeepLinkUrl ? (
                               <a
-                                href={opt.deepLinkUrl}
+                                href={safeDeepLinkUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-[11px] font-bold text-stone-800 hover:bg-stone-100"
@@ -1153,7 +1171,7 @@ export function DishDetailReviewDrawer({
                                 <span>Order on {opt.platform}</span>
                                 <ExternalLink className="h-3 w-3" />
                               </a>
-                            )}
+                            ) : null}
                           </div>
                         </div>
                       </div>
@@ -1418,83 +1436,108 @@ export function DishDetailReviewDrawer({
                   Diner Dish Reviews ({itemReviews.length})
                 </h3>
 
-                {itemReviews.map((rev) => (
-                  <article
-                    key={rev.id}
-                    className="rounded-2xl border border-stone-200 bg-white p-4 space-y-2.5"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-2.5">
-                        <div className="flex h-8 w-8 items-center justify-center rounded-full bg-stone-900 text-xs font-bold text-amber-300">
-                          {rev.avatarInitials}
-                        </div>
-                        <div>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs font-bold text-stone-900">
-                              {rev.reviewerName}
-                            </span>
-                            <span className="text-[11px] text-stone-400">
-                              {rev.reviewerHandle}
-                            </span>
+                {itemReviews.map((rev) => {
+                  const isLegacyPreUpgradeReview =
+                    rev.rating < 4 &&
+                    Boolean(
+                      item.recipeUpdatedAt &&
+                        new Date(rev.createdAt).getTime() <
+                          new Date(item.recipeUpdatedAt).getTime()
+                    );
+
+                  return (
+                    <article
+                      key={rev.id}
+                      className="rounded-2xl border border-stone-200 bg-white p-4 space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-stone-900 text-xs font-bold text-amber-300">
+                            {rev.avatarInitials}
                           </div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500">
-                            <span className="inline-flex items-center gap-1 rounded-md bg-stone-100 px-1.5 py-0.5 font-medium text-stone-700">
-                              <MapPin className="h-2.5 w-2.5" />
-                              {rev.orderedVia}
-                            </span>
-                            {rev.verifiedOrder && (
-                              <span className="inline-flex items-center gap-0.5 text-emerald-700 font-medium">
-                                <ShieldCheck className="h-3 w-3" />
-                                Verified Order
+                          <div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-bold text-stone-900">
+                                {rev.reviewerName}
                               </span>
-                            )}
-                            <span>·</span>
-                            <span>
-                              {new Date(rev.createdAt).toLocaleDateString(
-                                "en-AU",
-                                {
-                                  day: "numeric",
-                                  month: "short",
-                                  year: "numeric",
-                                }
+                              <span className="text-[11px] text-stone-400">
+                                {rev.reviewerHandle}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500">
+                              <span className="inline-flex items-center gap-1 rounded-md bg-stone-100 px-1.5 py-0.5 font-medium text-stone-700">
+                                <MapPin className="h-2.5 w-2.5" />
+                                {rev.orderedVia}
+                              </span>
+                              {rev.verifiedOrder && (
+                                <span className="inline-flex items-center gap-0.5 text-emerald-700 font-medium">
+                                  <ShieldCheck className="h-3 w-3" />
+                                  Verified Order
+                                </span>
                               )}
-                            </span>
+                              <span>·</span>
+                              <span>
+                                {new Date(rev.createdAt).toLocaleDateString(
+                                  "en-AU",
+                                  {
+                                    day: "numeric",
+                                    month: "short",
+                                    year: "numeric",
+                                  }
+                                )}
+                              </span>
+                            </div>
                           </div>
                         </div>
+
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-extrabold tabular-nums ${
+                            rev.rating >= 4
+                              ? "bg-amber-50 text-stone-900 border border-amber-300"
+                              : "bg-rose-50 text-rose-900 border border-rose-200"
+                          }`}
+                        >
+                          <Star className="h-3.5 w-3.5 fill-amber-500 text-amber-500" />
+                          {rev.rating}.0
+                        </span>
                       </div>
 
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-extrabold tabular-nums ${
-                          rev.rating >= 4
-                            ? "bg-amber-50 text-stone-900 border border-amber-300"
-                            : "bg-rose-50 text-rose-900 border border-rose-200"
-                        }`}
-                      >
-                        <Star className="h-3.5 w-3.5 fill-amber-500 text-amber-500" />
-                        {rev.rating}.0
-                      </span>
-                    </div>
+                      {isLegacyPreUpgradeReview && (
+                        <div className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-1 text-[11px] font-semibold text-amber-950">
+                          <Sparkles className="h-3 w-3 text-emerald-700 shrink-0" />
+                          <span>
+                            Reviewed prior to Chef Recipe Upgrade (
+                            {new Date(item.recipeUpdatedAt!).toLocaleDateString(
+                              "en-AU",
+                              { day: "numeric", month: "short" }
+                            )}
+                            )
+                          </span>
+                        </div>
+                      )}
 
-                    <p className="text-xs leading-relaxed text-stone-700">
-                      {rev.comment}
-                    </p>
+                      <p className="text-xs leading-relaxed text-stone-700">
+                        {rev.comment}
+                      </p>
 
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                      {rev.selectedTags.map((tag) => (
-                        <span
-                          key={tag}
-                          className="rounded-md bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-700"
-                        >
-                          “{tag}”
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        {rev.selectedTags.map((tag) => (
+                          <span
+                            key={tag}
+                            className="rounded-md bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-700"
+                          >
+                            “{tag}”
+                          </span>
+                        ))}
+                        <span className="ml-auto text-[10px] text-stone-400 tabular-nums">
+                          Taste {rev.tasteScore} · Portion {rev.portionScore} ·
+                          Value {rev.valueScore} · Spice{" "}
+                          {rev.spiceAccuracyScore}
                         </span>
-                      ))}
-                      <span className="ml-auto text-[10px] text-stone-400 tabular-nums">
-                        Taste {rev.tasteScore} · Portion {rev.portionScore} ·
-                        Value {rev.valueScore} · Spice {rev.spiceAccuracyScore}
-                      </span>
-                    </div>
-                  </article>
-                ))}
+                      </div>
+                    </article>
+                  );
+                })}
               </section>
             </div>
           )}

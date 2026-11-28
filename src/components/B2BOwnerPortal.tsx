@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -10,6 +10,7 @@ import {
   DollarSign,
   ExternalLink,
   HeartHandshake,
+  Lock,
   Megaphone,
   Rocket,
   ShieldAlert,
@@ -54,15 +55,62 @@ export interface B2BOwnerPortalProps {
 }
 
 const BOTTOMUP_PRO_MONTHLY_AUD = 199;
+const B2B_TOKEN_SESSION_KEY = "bottomup_b2b_owner_token_v1";
+const B2B_TOKEN_EVENT = "bottomup-b2b-token-change";
+
+function subscribeB2BToken(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const handler = () => callback();
+  window.addEventListener("storage", handler);
+  window.addEventListener(B2B_TOKEN_EVENT, handler);
+  return () => {
+    window.removeEventListener("storage", handler);
+    window.removeEventListener(B2B_TOKEN_EVENT, handler);
+  };
+}
+
+function getB2BTokenClientSnapshot(): string {
+  try {
+    return window.sessionStorage.getItem(B2B_TOKEN_SESSION_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function getB2BTokenServerSnapshot(): string {
+  return "";
+}
+
+function buildB2BJsonHeaders(ownerToken: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (ownerToken.trim().length > 0) {
+    headers["x-b2b-owner-token"] = ownerToken.trim();
+  }
+  return headers;
+}
+
+function formatSignedAud(amount: number, showPlus = false): string {
+  if (amount < 0) {
+    return `-${formatAud(Math.abs(amount))}`;
+  }
+  if (showPlus && amount > 0) {
+    return `+${formatAud(amount)}`;
+  }
+  return formatAud(amount);
+}
 
 interface DirectConfigFormProps {
   venue: Restaurant;
+  ownerToken: string;
   onSaved: (result: UpdateDirectConfigResult) => void;
   onPreviewVenueInDinerView: () => void;
 }
 
 function DirectConfigForm({
   venue,
+  ownerToken,
   onSaved,
   onPreviewVenueInDinerView,
 }: DirectConfigFormProps) {
@@ -96,7 +144,7 @@ function DirectConfigForm({
     try {
       const res = await fetch("/api/b2b/direct-config", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: buildB2BJsonHeaders(ownerToken),
         body: JSON.stringify({
           restaurantId: venue.id,
           directOrderAvailable,
@@ -300,6 +348,7 @@ interface WinBackDraftPreset {
 
 interface WinBackLauncherFormProps {
   venue: Restaurant;
+  ownerToken: string;
   venueDishes: MenuItem[];
   allDishReviewsCountForDish: (menuItemId: string) => {
     lowStarReviews: number;
@@ -312,16 +361,24 @@ interface WinBackLauncherFormProps {
   onPreviewDishInDinerView: (dish: MenuItem) => void;
 }
 
-function makeSuggestedPromoCode(dish: MenuItem): string {
+function makeSuggestedPromoCode(
+  dish: MenuItem,
+  vType: VoucherType = "percentage",
+  val = 25
+): string {
   const token = dish.canonicalDishName
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, "")
     .slice(0, 6);
-  return `${token || "CHEF"}25`;
+  const safeVal = Math.max(1, Math.round(Number(val) || (vType === "percentage" ? 25 : 8)));
+  return vType === "fixed_aud"
+    ? `${token || "CHEF"}${safeVal}OFF`
+    : `${token || "CHEF"}${safeVal}`;
 }
 
 function WinBackLauncherForm({
   venue,
+  ownerToken,
   venueDishes,
   allDishReviewsCountForDish,
   initialDishId,
@@ -335,6 +392,7 @@ function WinBackLauncherForm({
   const [voucherType, setVoucherType] = useState<VoucherType>("percentage");
   const [voucherValue, setVoucherValue] = useState<string>("25");
   const [promoCode, setPromoCode] = useState<string>(initialPromoCode);
+  const [promoCodeTouched, setPromoCodeTouched] = useState<boolean>(false);
   const [campaignTitle, setCampaignTitle] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -346,9 +404,12 @@ function WinBackLauncherForm({
 
   const handleDishSelect = (nextId: string) => {
     setMenuItemId(nextId);
+    setPromoCodeTouched(false);
     const nextDish = venueDishes.find((d) => d.id === nextId);
     if (nextDish) {
-      setPromoCode(makeSuggestedPromoCode(nextDish));
+      setPromoCode(
+        makeSuggestedPromoCode(nextDish, voucherType, Number(voucherValue))
+      );
       if (nextDish.recipeUpdateChangelog) {
         setChangelog(nextDish.recipeUpdateChangelog);
       } else {
@@ -361,10 +422,21 @@ function WinBackLauncherForm({
 
   const handleSwitchVoucherType = (nextType: VoucherType) => {
     setVoucherType(nextType);
-    if (nextType === "percentage") {
-      setVoucherValue("25");
-    } else {
-      setVoucherValue("8");
+    const nextValStr = nextType === "percentage" ? "25" : "8";
+    setVoucherValue(nextValStr);
+    if (!promoCodeTouched && selectedDish) {
+      setPromoCode(
+        makeSuggestedPromoCode(selectedDish, nextType, Number(nextValStr))
+      );
+    }
+  };
+
+  const handleVoucherValueChange = (nextValStr: string) => {
+    setVoucherValue(nextValStr);
+    if (!promoCodeTouched && selectedDish) {
+      setPromoCode(
+        makeSuggestedPromoCode(selectedDish, voucherType, Number(nextValStr))
+      );
     }
   };
 
@@ -399,7 +471,7 @@ function WinBackLauncherForm({
     try {
       const res = await fetch("/api/b2b/win-back", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: buildB2BJsonHeaders(ownerToken),
         body: JSON.stringify({
           restaurantId: venue.id,
           menuItemId: selectedDish.id,
@@ -557,7 +629,7 @@ function WinBackLauncherForm({
             max={voucherType === "percentage" ? 50 : 30}
             step={voucherType === "percentage" ? 1 : 0.5}
             value={voucherValue}
-            onChange={(e) => setVoucherValue(e.target.value)}
+            onChange={(e) => handleVoucherValueChange(e.target.value)}
             className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-bold text-white tabular-nums focus:outline-2 focus:outline-amber-400"
           />
         </div>
@@ -574,8 +646,13 @@ function WinBackLauncherForm({
             type="text"
             required
             value={promoCode}
-            onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
-            placeholder="COALDAAL25"
+            onChange={(e) => {
+              setPromoCodeTouched(true);
+              setPromoCode(e.target.value.toUpperCase());
+            }}
+            placeholder={
+              voucherType === "fixed_aud" ? "DAALMA8OFF" : "COALDAAL25"
+            }
             className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs font-bold uppercase text-amber-300 focus:outline-2 focus:outline-amber-400"
           />
         </div>
@@ -688,6 +765,30 @@ export function B2BOwnerPortal({
   onDatabaseUpdated,
   onPreviewInDinerView,
 }: B2BOwnerPortalProps) {
+  const ownerToken = useSyncExternalStore(
+    subscribeB2BToken,
+    getB2BTokenClientSnapshot,
+    getB2BTokenServerSnapshot
+  );
+  const [isTokenPopoverOpen, setIsTokenPopoverOpen] = useState(false);
+  const [tokenInputDraft, setTokenInputDraft] = useState("");
+  const [alertErrorMsg, setAlertErrorMsg] = useState<string | null>(null);
+
+  const handleSaveOwnerToken = (nextToken: string) => {
+    try {
+      const clean = nextToken.trim();
+      if (clean) {
+        window.sessionStorage.setItem(B2B_TOKEN_SESSION_KEY, clean);
+      } else {
+        window.sessionStorage.removeItem(B2B_TOKEN_SESSION_KEY);
+      }
+      window.dispatchEvent(new Event(B2B_TOKEN_EVENT));
+    } catch {
+      // Ignore sessionStorage errors
+    }
+    setIsTokenPopoverOpen(false);
+  };
+
   const defaultVenueIdForCity =
     selectedCity === "Melbourne"
       ? "rest-flinders-pavilion"
@@ -811,6 +912,12 @@ export function B2BOwnerPortal({
   const annualisedRetainedProfitAud = roundToCents(
     netMonthlyRetainedProfitAud * 12
   );
+  const breakEvenMonthlyOrders = Math.max(
+    1,
+    Math.ceil(
+      BOTTOMUP_PRO_MONTHLY_AUD / Math.max(1, avgDirectBasketAud * 0.3)
+    )
+  );
 
   const realizedDirectSavedAud = useMemo(
     () =>
@@ -848,14 +955,21 @@ export function B2BOwnerPortal({
     status: DiagnosticAlertStatus
   ) => {
     setUpdatingAlertId(alertId);
+    setAlertErrorMsg(null);
     try {
       const res = await fetch("/api/b2b/alerts", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: buildB2BJsonHeaders(ownerToken),
         body: JSON.stringify({ alertId, status }),
       });
       const payload = await res.json();
-      if (res.ok && payload.ok && payload.alert) {
+      if (!res.ok || !payload.ok) {
+        setAlertErrorMsg(
+          payload.error || "Failed to update diagnostic alert."
+        );
+        return;
+      }
+      if (payload.alert) {
         const updatedAlert = payload.alert as DiagnosticAlert;
         onDatabaseUpdated(
           (prev) => ({
@@ -868,6 +982,8 @@ export function B2BOwnerPortal({
           `Diagnostic alert marked as ${updatedAlert.status}.`
         );
       }
+    } catch {
+      setAlertErrorMsg("Unable to reach B2B alert endpoint.");
     } finally {
       setUpdatingAlertId(null);
     }
@@ -961,8 +1077,27 @@ export function B2BOwnerPortal({
               </p>
             </div>
 
-            {/* Live Sync Diner Preview CTA */}
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {/* Live Sync Diner Preview CTA + Optional Production Token Pill */}
+            <div className="relative flex flex-wrap items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setTokenInputDraft(ownerToken);
+                  setIsTokenPopoverOpen((v) => !v);
+                }}
+                title="Optional: set x-b2b-owner-token when B2B_OWNER_ACCESS_TOKEN is enabled in production"
+                className={`inline-flex items-center gap-1.5 rounded-2xl border px-3.5 py-3 text-xs font-bold transition-colors cursor-pointer ${
+                  ownerToken
+                    ? "border-amber-400/50 bg-amber-400/15 text-amber-200 hover:bg-amber-400/25"
+                    : "border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500 hover:text-white"
+                }`}
+              >
+                <Lock className="h-3.5 w-3.5 text-amber-400" />
+                <span>
+                  {ownerToken ? "🔐 Token Active" : "🔐 Production Token"}
+                </span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => onPreviewInDinerView(activeVenue)}
@@ -974,6 +1109,55 @@ export function B2BOwnerPortal({
                 </span>
                 <span>🟢 Live Sync Active — Preview in Diner View ↗</span>
               </button>
+
+              {isTokenPopoverOpen && (
+                <div className="w-full sm:w-80 sm:absolute sm:right-0 sm:top-14 z-30 rounded-2xl border border-slate-700 bg-slate-950 p-4 shadow-2xl space-y-2.5">
+                  <div className="text-xs font-bold text-white">
+                    🔐 B2B Owner Access Token (Session)
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    Optional in local demo mode. When{" "}
+                    <code className="text-amber-300">
+                      B2B_OWNER_ACCESS_TOKEN
+                    </code>{" "}
+                    is set in production, enter it here to send{" "}
+                    <code className="text-emerald-300">x-b2b-owner-token</code>.
+                  </p>
+                  <input
+                    type="password"
+                    value={tokenInputDraft}
+                    onChange={(e) => setTokenInputDraft(e.target.value)}
+                    placeholder="Paste owner token…"
+                    aria-label="B2B owner access token"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:outline-2 focus:outline-amber-400"
+                  />
+                  <div className="flex items-center justify-end gap-2">
+                    {ownerToken && (
+                      <button
+                        type="button"
+                        onClick={() => handleSaveOwnerToken("")}
+                        className="rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:text-white cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setIsTokenPopoverOpen(false)}
+                      className="rounded-lg px-2.5 py-1 text-[11px] font-semibold text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSaveOwnerToken(tokenInputDraft)}
+                      className="rounded-lg bg-amber-400 px-3 py-1 text-[11px] font-extrabold text-slate-950 hover:bg-amber-300 cursor-pointer"
+                    >
+                      Save in Session
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -1101,8 +1285,14 @@ export function B2BOwnerPortal({
                 <span>Direct Commission Saved</span>
                 <DollarSign className="h-4 w-4 text-emerald-400" />
               </div>
-              <div className="mt-1.5 text-2xl font-extrabold text-emerald-400">
-                {formatAud(netMonthlyRetainedProfitAud)}/mo
+              <div
+                className={`mt-1.5 text-2xl font-extrabold ${
+                  netMonthlyRetainedProfitAud >= 0
+                    ? "text-emerald-400"
+                    : "text-amber-300"
+                }`}
+              >
+                {formatSignedAud(netMonthlyRetainedProfitAud)}/mo
               </div>
               <p className="mt-1 text-[11px] text-slate-400">
                 Proj. net at {monthlyConvertedOrders} orders ·{" "}
@@ -1208,6 +1398,12 @@ export function B2BOwnerPortal({
               {activeVenue.name}
             </span>
           </div>
+
+          {alertErrorMsg && (
+            <p className="rounded-xl border border-rose-500/40 bg-rose-950/60 px-3.5 py-2.5 text-xs font-semibold text-rose-200">
+              {alertErrorMsg}
+            </p>
+          )}
 
           {/* Venue Alert Cards */}
           {venueAlerts.length > 0 ? (
@@ -1829,6 +2025,7 @@ export function B2BOwnerPortal({
               <DirectConfigForm
                 key={`${activeVenue.id}-${activeVenue.directOrderAvailable}-${activeVenue.directDeliveryFlatFeeAud}-${activeVenue.minimumDirectOrderAud}`}
                 venue={activeVenue}
+                ownerToken={ownerToken}
                 onSaved={(result) =>
                   onDatabaseUpdated(
                     (prev) => ({
@@ -1880,9 +2077,9 @@ export function B2BOwnerPortal({
                   <input
                     id="roi-orders-slider"
                     type="range"
-                    min={20}
+                    min={5}
                     max={600}
-                    step={10}
+                    step={5}
                     value={monthlyConvertedOrders}
                     onChange={(e) =>
                       setMonthlyConvertedOrders(Number(e.target.value))
@@ -1890,8 +2087,10 @@ export function B2BOwnerPortal({
                     className="mt-2 w-full accent-emerald-400 cursor-pointer"
                   />
                   <div className="flex justify-between text-[10px] text-slate-500">
-                    <span>20 orders/mo</span>
-                    <span>300 orders/mo</span>
+                    <span>5 orders/mo</span>
+                    <span>
+                      Break-even: {breakEvenMonthlyOrders} orders/mo
+                    </span>
                     <span>600 orders/mo</span>
                   </div>
                 </div>
@@ -1923,6 +2122,17 @@ export function B2BOwnerPortal({
                 </div>
               </div>
 
+              <div className="rounded-xl border border-slate-800 bg-slate-950/90 px-3.5 py-2.5 text-[11px] text-slate-300">
+                💡{" "}
+                <strong className="text-white">
+                  Break-Even Threshold: {breakEvenMonthlyOrders} direct
+                  orders/month
+                </strong>{" "}
+                at {formatAud(avgDirectBasketAud)} avg basket covers your entire
+                $199/mo BottomUp Pro plan — every order from #
+                {breakEvenMonthlyOrders + 1} onward is 100% retained margin!
+              </div>
+
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div className="rounded-xl border border-rose-500/30 bg-rose-950/25 p-3.5">
                   <div className="text-[10px] font-bold uppercase text-rose-300">
@@ -1940,8 +2150,14 @@ export function B2BOwnerPortal({
                   <div className="text-[10px] font-bold uppercase text-emerald-300">
                     Net Kitchen Margin Kept
                   </div>
-                  <div className="mt-1 text-xl font-extrabold text-emerald-300">
-                    {formatAud(netMonthlyRetainedProfitAud)}/mo
+                  <div
+                    className={`mt-1 text-xl font-extrabold ${
+                      netMonthlyRetainedProfitAud >= 0
+                        ? "text-emerald-300"
+                        : "text-amber-300"
+                    }`}
+                  >
+                    {formatSignedAud(netMonthlyRetainedProfitAud)}/mo
                   </div>
                   <div className="mt-0.5 text-[11px] text-emerald-200/80">
                     After $199/mo flat BottomUp Pro SaaS
@@ -1953,8 +2169,14 @@ export function B2BOwnerPortal({
                 <span className="font-semibold text-amber-200">
                   Annualised Kitchen Profit Retained (0% Commission):
                 </span>
-                <span className="text-lg font-extrabold text-amber-300">
-                  +{formatAud(annualisedRetainedProfitAud)} / year
+                <span
+                  className={`text-lg font-extrabold ${
+                    annualisedRetainedProfitAud >= 0
+                      ? "text-amber-300"
+                      : "text-rose-300"
+                  }`}
+                >
+                  {formatSignedAud(annualisedRetainedProfitAud, true)} / year
                 </span>
               </div>
             </div>
@@ -1975,40 +2197,45 @@ export function B2BOwnerPortal({
 
             {venueDirectOrders.length > 0 ? (
               <div className="grid gap-3 md:grid-cols-2">
-                {venueDirectOrders.map((ord) => (
-                  <div
-                    key={ord.id}
-                    className="rounded-2xl border border-slate-800 bg-slate-950/85 p-4 flex items-start justify-between gap-3 text-xs tabular-nums"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono font-bold text-emerald-400">
-                          #{ord.id}
-                        </span>
-                        <span className="font-bold text-white">
-                          {ord.customerName}
-                        </span>
-                        <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300">
-                          {ord.fulfillmentType}
-                        </span>
+                {venueDirectOrders.map((ord) => {
+                  const kitchenKeptAud = roundToCents(ord.subtotalAud * 0.3);
+                  return (
+                    <div
+                      key={ord.id}
+                      className="rounded-2xl border border-slate-800 bg-slate-950/85 p-4 flex items-start justify-between gap-3 text-xs tabular-nums"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-bold text-emerald-400">
+                            #{ord.id}
+                          </span>
+                          <span className="font-bold text-white">
+                            {ord.customerName}
+                          </span>
+                          <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300">
+                            {ord.fulfillmentType}
+                          </span>
+                        </div>
+                        <p className="text-slate-400">
+                          {ord.items
+                            .map((i) => `${i.quantity}x ${i.name}`)
+                            .join(" · ")}
+                        </p>
                       </div>
-                      <p className="text-slate-400">
-                        {ord.items
-                          .map((i) => `${i.quantity}x ${i.name}`)
-                          .join(" · ")}
-                      </p>
-                    </div>
 
-                    <div className="text-right shrink-0">
-                      <div className="text-sm font-extrabold text-white">
-                        {formatAud(ord.totalAud)}
-                      </div>
-                      <div className="text-[10px] font-semibold text-emerald-400">
-                        Diner saved {formatAud(ord.savedVsAggregatorAud)}
+                      <div className="text-right shrink-0 space-y-0.5">
+                        <div className="text-sm font-extrabold text-white">
+                          {formatAud(ord.totalAud)}
+                        </div>
+                        <div className="text-[10px] font-semibold text-emerald-400">
+                          Diner saved {formatAud(ord.savedVsAggregatorAud)} ·
+                          Kitchen kept +{formatAud(kitchenKeptAud)} (30% app fee
+                          avoided)
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <div className="rounded-2xl border border-dashed border-slate-700 bg-slate-950/60 p-5 text-center text-xs text-slate-400">
@@ -2046,6 +2273,7 @@ export function B2BOwnerPortal({
                 <WinBackLauncherForm
                   key={`${activeVenue.id}-${activePresetForVenue?.nonce ?? 0}`}
                   venue={activeVenue}
+                  ownerToken={ownerToken}
                   venueDishes={venueDishes}
                   allDishReviewsCountForDish={(dishId) => {
                     const lowStarReviews = db.dishReviews.filter(

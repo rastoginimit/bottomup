@@ -1,19 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
 import { updateDiagnosticAlertStatus } from "@/lib/db/repository";
+import {
+  authorizeB2BMutation,
+  enforceRateLimit,
+  readBoundedJson,
+  safeErrorResponse,
+  ValidationError,
+} from "@/lib/security";
 import { DiagnosticAlertStatus } from "@/types/domain";
 
 export async function PATCH(request: NextRequest) {
   try {
-    const body = (await request.json()) as {
+    authorizeB2BMutation(request);
+    enforceRateLimit(request, "b2b:alerts", 20, 60_000);
+
+    const body = await readBoundedJson<{
       alertId?: string;
       status?: DiagnosticAlertStatus;
-    };
+    }>(request, 8_192);
 
     if (!body.alertId || typeof body.alertId !== "string") {
-      return NextResponse.json(
-        { ok: false, error: "alertId is required." },
-        { status: 400 }
-      );
+      throw new ValidationError("alertId is required.", 400);
     }
 
     if (
@@ -21,9 +28,9 @@ export async function PATCH(request: NextRequest) {
       body.status !== "acknowledged" &&
       body.status !== "resolved"
     ) {
-      return NextResponse.json(
-        { ok: false, error: "status must be open, acknowledged, or resolved." },
-        { status: 400 }
+      throw new ValidationError(
+        "status must be open, acknowledged, or resolved.",
+        400
       );
     }
 
@@ -34,8 +41,6 @@ export async function PATCH(request: NextRequest) {
 
     return NextResponse.json({ ok: true, alert });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to update diagnostic alert.";
-    return NextResponse.json({ ok: false, error: message }, { status: 400 });
+    return safeErrorResponse(err, "Failed to update diagnostic alert.");
   }
 }

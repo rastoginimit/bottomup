@@ -1,33 +1,50 @@
 import { NextRequest, NextResponse } from "next/server";
 import { launchWinBackCampaign } from "@/lib/db/repository";
+import {
+  authorizeB2BMutation,
+  enforceRateLimit,
+  readBoundedJson,
+  safeErrorResponse,
+  ValidationError,
+} from "@/lib/security";
 import { LaunchWinBackInput } from "@/types/domain";
 
 export async function POST(request: NextRequest) {
   try {
-    const body = (await request.json()) as Partial<LaunchWinBackInput>;
+    authorizeB2BMutation(request);
+    enforceRateLimit(request, "b2b:win-back", 12, 60_000);
 
-    if (!body.restaurantId || !body.menuItemId) {
-      return NextResponse.json(
-        { ok: false, error: "restaurantId and menuItemId are required." },
-        { status: 400 }
+    const body = await readBoundedJson<Partial<LaunchWinBackInput>>(
+      request,
+      16_384
+    );
+
+    if (
+      !body.restaurantId ||
+      typeof body.restaurantId !== "string" ||
+      !body.menuItemId ||
+      typeof body.menuItemId !== "string"
+    ) {
+      throw new ValidationError(
+        "restaurantId and menuItemId are required.",
+        400
       );
     }
 
     const result = await launchWinBackCampaign({
       restaurantId: body.restaurantId,
       menuItemId: body.menuItemId,
-      title: body.title,
+      title: typeof body.title === "string" ? body.title : undefined,
       recipeUpdateChangelog: String(body.recipeUpdateChangelog ?? ""),
       voucherType:
         body.voucherType === "fixed_aud" ? "fixed_aud" : "percentage",
-      voucherValue: Number(body.voucherValue ?? 25),
+      voucherValue:
+        body.voucherValue !== undefined ? Number(body.voucherValue) : 25,
       promoCode: String(body.promoCode ?? ""),
     });
 
     return NextResponse.json({ ok: true, result }, { status: 201 });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to launch win-back campaign.";
-    return NextResponse.json({ ok: false, error: message }, { status: 400 });
+    return safeErrorResponse(err, "Failed to launch win-back campaign.");
   }
 }

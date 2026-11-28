@@ -1,13 +1,19 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { resetDemoState } from "@/lib/db/repository";
+import {
+  authorizeDemoReset,
+  enforceRateLimit,
+  safeErrorResponse,
+} from "@/lib/security";
 
-export async function POST() {
+export async function POST(request: NextRequest) {
   try {
+    authorizeDemoReset(request);
+    enforceRateLimit(request, "demo:reset", 6, 60_000);
+
     const freshDb = await resetDemoState();
     return NextResponse.json({ ok: true, data: freshDb });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to reset demo data.";
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    return safeErrorResponse(err, "Failed to reset demo data.");
   }
 }

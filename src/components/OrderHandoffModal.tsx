@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { formatAud, roundToCents } from "@/lib/domain-math";
+import { toSafeExternalHttpsUrl } from "@/lib/url-safety";
 import { DirectOrderRecord, VenuePlatformLeg } from "@/types/domain";
 
 interface OrderHandoffModalProps {
@@ -97,8 +98,13 @@ export function OrderHandoffModal({
   };
 
   const openPartnerTab = (leg: VenuePlatformLeg) => {
+    const safeUrl = toSafeExternalHttpsUrl(leg.deepLinkUrl);
+    if (!safeUrl) {
+      setPopupWarning("Invalid or unsafe partner storefront URL blocked.");
+      return;
+    }
     const legKey = `${leg.restaurant.id}-${leg.platform}`;
-    const win = window.open(leg.deepLinkUrl, "_blank", "noopener,noreferrer");
+    const win = window.open(safeUrl, "_blank", "noopener,noreferrer");
     setOpenedTabsByLeg((prev) => ({ ...prev, [legKey]: true }));
     if (!win) {
       setPopupWarning(
@@ -111,8 +117,10 @@ export function OrderHandoffModal({
     setPopupWarning(null);
     let blocked = false;
     for (const leg of aggregatorLegs) {
+      const safeUrl = toSafeExternalHttpsUrl(leg.deepLinkUrl);
+      if (!safeUrl) continue;
       const legKey = `${leg.restaurant.id}-${leg.platform}`;
-      const win = window.open(leg.deepLinkUrl, "_blank", "noopener,noreferrer");
+      const win = window.open(safeUrl, "_blank", "noopener,noreferrer");
       setOpenedTabsByLeg((prev) => ({ ...prev, [legKey]: true }));
       if (!win) blocked = true;
     }

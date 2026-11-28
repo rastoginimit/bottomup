@@ -1,3 +1,4 @@
+import "server-only";
 import {
   ALL_PLATFORMS,
   computeVenuePlatformLeg,
@@ -10,13 +11,22 @@ import {
 } from "@/lib/domain-math";
 import { parseRecipeVideoUrl } from "@/lib/recipe-utils";
 import {
+  ValidationError,
+  validateDirectStorefrontUrl,
+} from "@/lib/security";
+import {
   readLocalJsonDb,
   resetLocalJsonDb,
   writeLocalJsonDb,
 } from "@/lib/db/json-store";
-import { getSupabaseClient, isSupabaseConfigured } from "@/lib/db/supabase-client";
+import {
+  getPublicSupabaseClient,
+  getServiceSupabaseClient,
+  isSupabaseConfigured,
+} from "@/lib/db/supabase-client";
 import {
   BottomUpDatabase,
+  CartItem,
   CreateDirectOrderInput,
   CreateRecipeVideoInput,
   CreateReviewInput,
@@ -61,20 +71,24 @@ function makeHandle(name: string): string {
   const slug = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 32);
   return `@${slug || "local_diner"}`;
 }
 
 function validateScore(score: number, label: string): number {
   if (!Number.isFinite(score) || score < 1 || score > 5) {
-    throw new Error(`${label} must be an integer between 1 and 5.`);
+    throw new ValidationError(
+      `${label} must be an integer between 1 and 5.`,
+      400
+    );
   }
   return Math.round(score);
 }
 
 export async function getDatabaseSnapshot(): Promise<BottomUpDatabase> {
   if (isSupabaseConfigured()) {
-    const supabase = getSupabaseClient();
+    const supabase = getPublicSupabaseClient() ?? getServiceSupabaseClient();
     if (supabase) {
       try {
         const [restaurantsRes, itemsRes, reviewsRes, recipesRes] =
@@ -159,6 +173,8 @@ export async function getDatabaseSnapshot(): Promise<BottomUpDatabase> {
               prepTimeMinutes: Number(r.prep_time_minutes),
               minimumDirectOrderAud: Number(r.minimum_direct_order_aud),
               directDeliveryFlatFeeAud: Number(r.direct_delivery_flat_fee_aud),
+              directOrderUrl: r.direct_order_url ?? undefined,
+              directPromoNote: r.direct_promo_note ?? undefined,
               abn: r.abn,
             })),
             menuItems: itemsRes.data.map((m) => ({
@@ -184,6 +200,8 @@ export async function getDatabaseSnapshot(): Promise<BottomUpDatabase> {
               prepTimeMinutes: Number(m.prep_time_minutes),
               plateIllustration: m.plate_illustration,
               imageUrl: m.image_url ?? undefined,
+              recipeUpdatedAt: m.recipe_updated_at ?? undefined,
+              recipeUpdateChangelog: m.recipe_update_changelog ?? undefined,
             })),
             dishReviews: reviewsRes.data.map((rev) => ({
               id: rev.id,
@@ -218,17 +236,21 @@ export async function getDatabaseSnapshot(): Promise<BottomUpDatabase> {
 export async function createDishReview(
   input: CreateReviewInput
 ): Promise<CreateReviewResult> {
+  if (!input.menuItemId || input.menuItemId.length > 80) {
+    throw new ValidationError("Valid menuItemId is required.", 400);
+  }
+
   const db = await readLocalJsonDb();
 
   const itemIndex = db.menuItems.findIndex((i) => i.id === input.menuItemId);
   if (itemIndex === -1) {
-    throw new Error("Selected dish was not found.");
+    throw new ValidationError("Selected dish was not found.", 404);
   }
 
   const targetItem = db.menuItems[itemIndex];
   const venue = db.restaurants.find((r) => r.id === targetItem.restaurantId);
   if (!venue) {
-    throw new Error("Parent restaurant was not found.");
+    throw new ValidationError("Parent restaurant was not found.", 404);
   }
 
   const rating = validateScore(input.rating, "Overall dish rating");
@@ -240,11 +262,26 @@ export async function createDishReview(
     "Spice accuracy score"
   );
 
-  const reviewerName = input.reviewerName.trim() || "Local Foodie";
+  const rawReviewerName = input.reviewerName.trim();
+  if (rawReviewerName.length > 80) {
+    throw new ValidationError(
+      "Reviewer name must be 80 characters or fewer.",
+      400
+    );
+  }
+  const reviewerName = rawReviewerName || "Local Foodie";
+
   const comment = input.comment.trim();
   if (comment.length < 6) {
-    throw new Error(
-      "Please share at least a short tasting note (6+ characters)."
+    throw new ValidationError(
+      "Please share at least a short tasting note (6+ characters).",
+      400
+    );
+  }
+  if (comment.length > 1500) {
+    throw new ValidationError(
+      "Tasting note must be 1,500 characters or fewer.",
+      400
     );
   }
 
@@ -255,7 +292,8 @@ export async function createDishReview(
   const selectedTags = Array.from(
     new Set(
       (input.selectedTags ?? [])
-        .map((t) => String(t).trim())
+        .slice(0, 8)
+        .map((t) => String(t).trim().slice(0, 40))
         .filter((t) => t.length > 0)
     )
   ).slice(0, 5);
@@ -312,12 +350,14 @@ export async function createDishReview(
     dishReviews: [newReview, ...db.dishReviews],
   });
 
-  // Mirror write to Supabase when configured
+  // Mirror write to Supabase when configured (least-privilege insert + optional service tag sync)
   if (isSupabaseConfigured()) {
-    const supabase = getSupabaseClient();
-    if (supabase) {
+    const publicOrService =
+      getPublicSupabaseClient() ?? getServiceSupabaseClient();
+    const serviceClient = getServiceSupabaseClient();
+    if (publicOrService) {
       try {
-        await supabase.from("dish_reviews").insert({
+        await publicOrService.from("dish_reviews").insert({
           id: newReview.id,
           menu_item_id: newReview.menuItemId,
           restaurant_id: newReview.restaurantId,
@@ -336,13 +376,15 @@ export async function createDishReview(
           helpful_count: newReview.helpfulCount,
           created_at: newReview.createdAt,
         });
-        await supabase
-          .from("menu_items")
-          .update({
-            top_sentiment_tags: updatedMenuItem.topSentimentTags,
-            constructive_tags: updatedMenuItem.constructiveTags,
-          })
-          .eq("id", updatedMenuItem.id);
+        if (serviceClient) {
+          await serviceClient
+            .from("menu_items")
+            .update({
+              top_sentiment_tags: updatedMenuItem.topSentimentTags,
+              constructive_tags: updatedMenuItem.constructiveTags,
+            })
+            .eq("id", updatedMenuItem.id);
+        }
       } catch {
         // Local persistence already succeeded
       }
@@ -367,28 +409,88 @@ export async function createDishReview(
 export async function createDirectOrder(
   input: CreateDirectOrderInput
 ): Promise<DirectOrderRecord> {
+  if (!input.restaurantId || input.restaurantId.length > 80) {
+    throw new ValidationError("Valid restaurantId is required.", 400);
+  }
+
+  const rawCustomerName = input.customerName.trim();
+  if (rawCustomerName.length > 80) {
+    throw new ValidationError(
+      "Customer name must be 80 characters or fewer.",
+      400
+    );
+  }
+
+  if (!Array.isArray(input.items) || input.items.length === 0) {
+    throw new ValidationError(
+      "Please include at least 1 dish in your direct order.",
+      400
+    );
+  }
+  if (input.items.length > 25) {
+    throw new ValidationError(
+      "Direct orders cannot exceed 25 line entries per basket.",
+      400
+    );
+  }
+
+  // Enforce strict integer quantities (1..20) and merge duplicate item IDs safely
+  const aggregatedQtyById = new Map<string, number>();
+  for (const entry of input.items) {
+    if (
+      !entry ||
+      typeof entry.menuItemId !== "string" ||
+      entry.menuItemId.trim().length === 0 ||
+      entry.menuItemId.length > 80
+    ) {
+      throw new ValidationError("Each order line requires a valid menuItemId.", 400);
+    }
+    const qty = Number(entry.quantity);
+    if (!Number.isInteger(qty) || qty < 1 || qty > 20) {
+      throw new ValidationError(
+        "Each dish quantity must be a whole integer between 1 and 20.",
+        400
+      );
+    }
+    const merged = (aggregatedQtyById.get(entry.menuItemId) ?? 0) + qty;
+    if (merged > 20) {
+      throw new ValidationError(
+        "Combined quantity for any single dish cannot exceed 20.",
+        400
+      );
+    }
+    aggregatedQtyById.set(entry.menuItemId, merged);
+  }
+
+  const validCartItems: CartItem[] = Array.from(
+    aggregatedQtyById.entries()
+  ).map(([menuItemId, quantity]) => ({ menuItemId, quantity }));
+
   const db = await readLocalJsonDb();
 
   const venue = db.restaurants.find((r) => r.id === input.restaurantId);
   if (!venue) {
-    throw new Error("Restaurant not found.");
+    throw new ValidationError("Restaurant not found.", 404);
   }
 
   if (!venue.directOrderAvailable) {
-    throw new Error(
-      `${venue.name} has not enabled BottomUp Direct ordering yet.`
+    throw new ValidationError(
+      `${venue.name} has not enabled BottomUp Direct ordering yet.`,
+      400
     );
   }
 
-  const validCartItems = (input.items ?? []).filter(
-    (c) => c && typeof c.menuItemId === "string" && Number(c.quantity) > 0
-  );
-
-  if (validCartItems.length === 0) {
-    throw new Error("Please include at least 1 dish in your direct order.");
+  const menuItemMap = new Map(db.menuItems.map((m) => [m.id, m]));
+  for (const ci of validCartItems) {
+    const item = menuItemMap.get(ci.menuItemId);
+    if (!item || item.restaurantId !== venue.id) {
+      throw new ValidationError(
+        `Dish "${ci.menuItemId}" does not belong to ${venue.name}.`,
+        400
+      );
+    }
   }
 
-  const menuItemMap = new Map(db.menuItems.map((m) => [m.id, m]));
   const venueListings = db.partnerListings.filter(
     (l) => l.restaurantId === venue.id
   );
@@ -403,8 +505,9 @@ export async function createDirectOrder(
   );
 
   if (!directLeg) {
-    throw new Error(
-      "Unable to price items for BottomUp Direct on this restaurant."
+    throw new ValidationError(
+      "Unable to price items for BottomUp Direct on this restaurant.",
+      400
     );
   }
 
@@ -423,9 +526,7 @@ export async function createDirectOrder(
     .map((leg) => leg.legTotalAud);
 
   const highestAppTotal =
-    appTotals.length > 0
-      ? Math.max(...appTotals)
-      : directLeg.legTotalAud;
+    appTotals.length > 0 ? Math.max(...appTotals) : directLeg.legTotalAud;
 
   const savedVsAggregatorAud = roundToCents(
     Math.max(0, highestAppTotal - directLeg.legTotalAud)
@@ -443,7 +544,7 @@ export async function createDirectOrder(
       .slice(2, 5)
       .toUpperCase()}`,
     restaurantId: venue.id,
-    customerName: input.customerName.trim() || "Local Diner",
+    customerName: rawCustomerName || "Local Diner",
     fulfillmentType:
       input.fulfillmentMode === "Pickup" ? "Pickup" : "Direct Delivery",
     items: directLeg.lines.map((l) => ({
@@ -465,7 +566,7 @@ export async function createDirectOrder(
   });
 
   if (isSupabaseConfigured()) {
-    const supabase = getSupabaseClient();
+    const supabase = getPublicSupabaseClient() ?? getServiceSupabaseClient();
     if (supabase) {
       try {
         await supabase.from("direct_orders").insert({
@@ -499,32 +600,76 @@ const POSTER_GRADIENTS = [
 export async function createRecipeVideo(
   input: CreateRecipeVideoInput
 ): Promise<RecipeVideo> {
+  if (!input.videoUrl || input.videoUrl.length > 512) {
+    throw new ValidationError("Video URL must be between 1 and 512 characters.", 400);
+  }
+
   const parsedUrl = parseRecipeVideoUrl(input.videoUrl);
   if (!parsedUrl.valid) {
-    throw new Error(parsedUrl.error || "Invalid video URL.");
+    throw new ValidationError(parsedUrl.error || "Invalid video URL.", 400);
+  }
+
+  const title = input.title.trim();
+  if (title.length < 5 || title.length > 160) {
+    throw new ValidationError(
+      "Recipe title must be between 5 and 160 characters.",
+      400
+    );
+  }
+
+  const rawCreatorName = input.creatorName.trim();
+  if (rawCreatorName.length > 80) {
+    throw new ValidationError("Creator name must be 80 characters or fewer.", 400);
+  }
+
+  if (input.hookLine.trim().length > 300) {
+    throw new ValidationError("Hook line must be 300 characters or fewer.", 400);
+  }
+  if (input.australianGrocerTip.trim().length > 400) {
+    throw new ValidationError(
+      "Australian grocer tip must be 400 characters or fewer.",
+      400
+    );
+  }
+  if (input.chefSecretTip.trim().length > 400) {
+    throw new ValidationError(
+      "Chef secret tip must be 400 characters or fewer.",
+      400
+    );
+  }
+
+  if (!Array.isArray(input.ingredients) || input.ingredients.length > 30) {
+    throw new ValidationError(
+      "Ingredients list must contain between 1 and 30 items.",
+      400
+    );
+  }
+  if (!Array.isArray(input.steps) || input.steps.length > 20) {
+    throw new ValidationError("Method steps cannot exceed 20 steps.", 400);
   }
 
   const db = await readLocalJsonDb();
-  const title = input.title.trim();
-  if (title.length < 5) {
-    throw new Error("Please provide a descriptive recipe title (5+ characters).");
-  }
 
-  const slug = input.canonicalDishSlug.trim() || "daal-makhni";
+  const slug = input.canonicalDishSlug
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, "")
+    .slice(0, 60) || "daal-makhni";
   const matchedItem = db.menuItems.find((m) => m.canonicalDishSlug === slug);
   const canonicalDishName =
-    input.canonicalDishName?.trim() ||
+    input.canonicalDishName?.trim().slice(0, 80) ||
     matchedItem?.canonicalDishName ||
     slug
       .split("-")
       .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
       .join(" ");
 
-  const creatorName = input.creatorName.trim() || "Aussie Foodie Creator";
+  const creatorName = rawCreatorName || "Aussie Foodie Creator";
   const creatorHandle = input.creatorHandle?.trim()
-    ? input.creatorHandle.trim().startsWith("@")
-      ? input.creatorHandle.trim()
-      : `@${input.creatorHandle.trim()}`
+    ? (input.creatorHandle.trim().startsWith("@")
+        ? input.creatorHandle.trim()
+        : `@${input.creatorHandle.trim()}`
+      ).slice(0, 50)
     : makeHandle(creatorName);
 
   const validFormatBadges = new Set<RecipeFormatBadge>([
@@ -550,31 +695,35 @@ export async function createRecipeVideo(
     Math.min(12, Math.round(Number(input.servings) || 4))
   );
   const estimatedHomeCostPerServeAud = roundToCents(
-    Math.max(1, Math.min(45, Number(input.estimatedHomeCostPerServeAud) || 5.5))
+    Math.max(
+      1,
+      Math.min(45, Number(input.estimatedHomeCostPerServeAud) || 5.5)
+    )
   );
 
-  const cleanIngredients = (input.ingredients ?? [])
+  const cleanIngredients = input.ingredients
+    .slice(0, 30)
     .map((ing) => ({
-      item: String(ing.item ?? "").trim(),
-      amount: String(ing.amount ?? "").trim() || "to taste",
-      essential: Boolean(ing.essential ?? true),
+      item: String(ing?.item ?? "").trim().slice(0, 120),
+      amount: String(ing?.amount ?? "").trim().slice(0, 60) || "to taste",
+      essential: Boolean(ing?.essential ?? true),
     }))
     .filter((ing) => ing.item.length > 0);
 
   if (cleanIngredients.length === 0) {
-    throw new Error("Please include at least 1 ingredient.");
+    throw new ValidationError("Please include at least 1 ingredient.", 400);
   }
 
-  const cleanSteps = (input.steps ?? [])
-    .map((s) => String(s).trim())
+  const cleanSteps = input.steps
+    .slice(0, 20)
+    .map((s) => String(s ?? "").trim().slice(0, 500))
     .filter((s) => s.length > 0);
 
   const chefSecretTip =
     input.chefSecretTip.trim() ||
     "Balance acid, salt, and heat right before plating.";
 
-  const durationSeconds =
-    formatBadge === "Full Masterclass" ? 540 : 58;
+  const durationSeconds = formatBadge === "Full Masterclass" ? 540 : 58;
 
   const newRecipe: RecipeVideo = {
     id: `vid-${Date.now().toString(36)}-${Math.random()
@@ -585,7 +734,8 @@ export async function createRecipeVideo(
     creatorName,
     creatorHandle,
     creatorRole:
-      input.creatorRole?.trim() || `${input.creatorType} · Community Contributor`,
+      input.creatorRole?.trim().slice(0, 120) ||
+      `${input.creatorType} · Community Contributor`,
     creatorType: input.creatorType,
     title,
     videoUrl: parsedUrl.normalizedUrl,
@@ -601,8 +751,7 @@ export async function createRecipeVideo(
     prepTimeMinutes,
     cookTimeMinutes,
     servings,
-    hookLine:
-      input.hookLine.trim() || chefSecretTip,
+    hookLine: input.hookLine.trim() || chefSecretTip,
     ingredients: cleanIngredients,
     steps:
       cleanSteps.length > 0
@@ -627,7 +776,7 @@ export async function createRecipeVideo(
   });
 
   if (isSupabaseConfigured()) {
-    const supabase = getSupabaseClient();
+    const supabase = getPublicSupabaseClient() ?? getServiceSupabaseClient();
     if (supabase) {
       try {
         await supabase.from("recipe_videos").insert({
@@ -673,10 +822,14 @@ export async function createRecipeVideo(
 export async function upvoteRecipeVideo(
   recipeId: string
 ): Promise<RecipeVideo> {
+  if (!recipeId || recipeId.length > 80) {
+    throw new ValidationError("Valid recipeId is required.", 400);
+  }
+
   const db = await readLocalJsonDb();
   const idx = db.recipeVideos.findIndex((v) => v.id === recipeId);
   if (idx === -1) {
-    throw new Error("Recipe video not found.");
+    throw new ValidationError("Recipe video not found.", 404);
   }
 
   const updated: RecipeVideo = {
@@ -693,10 +846,10 @@ export async function upvoteRecipeVideo(
   });
 
   if (isSupabaseConfigured()) {
-    const supabase = getSupabaseClient();
-    if (supabase) {
+    const serviceSupabase = getServiceSupabaseClient();
+    if (serviceSupabase) {
       try {
-        await supabase
+        await serviceSupabase
           .from("recipe_videos")
           .update({ likes_count: updated.likesCount })
           .eq("id", updated.id);
@@ -718,13 +871,16 @@ export async function updateDiagnosticAlertStatus(
     "resolved",
   ]);
   if (!validStatuses.has(input.status)) {
-    throw new Error("Invalid alert status.");
+    throw new ValidationError("Invalid alert status.", 400);
+  }
+  if (!input.alertId || input.alertId.length > 80) {
+    throw new ValidationError("Valid alertId is required.", 400);
   }
 
   const db = await readLocalJsonDb();
   const idx = db.diagnosticAlerts.findIndex((a) => a.id === input.alertId);
   if (idx === -1) {
-    throw new Error("Diagnostic alert not found.");
+    throw new ValidationError("Diagnostic alert not found.", 404);
   }
 
   const nowIso = new Date().toISOString();
@@ -752,10 +908,10 @@ export async function updateDiagnosticAlertStatus(
   });
 
   if (isSupabaseConfigured()) {
-    const supabase = getSupabaseClient();
-    if (supabase) {
+    const serviceSupabase = getServiceSupabaseClient();
+    if (serviceSupabase) {
       try {
-        await supabase
+        await serviceSupabase
           .from("diagnostic_alerts")
           .update({
             status: updated.status,
@@ -776,26 +932,50 @@ export async function updateDiagnosticAlertStatus(
 export async function updateRestaurantDirectConfig(
   input: UpdateDirectConfigInput
 ): Promise<UpdateDirectConfigResult> {
+  if (!input.restaurantId || input.restaurantId.length > 80) {
+    throw new ValidationError("Valid restaurantId is required.", 400);
+  }
+
   const db = await readLocalJsonDb();
   const rIdx = db.restaurants.findIndex((r) => r.id === input.restaurantId);
   if (rIdx === -1) {
-    throw new Error("Restaurant not found.");
+    throw new ValidationError("Restaurant not found.", 404);
   }
 
-  const existingVenue = db.restaurants[rIdx];
-  const flatFee = roundToCents(
-    Math.max(0, Math.min(19.9, Number(input.directDeliveryFlatFeeAud) ?? 3.9))
-  );
-  const minOrder = roundToCents(
-    Math.max(0, Math.min(120, Number(input.minimumDirectOrderAud) ?? 20))
-  );
+  const rawFlatFee = Number(input.directDeliveryFlatFeeAud);
+  if (!Number.isFinite(rawFlatFee) || rawFlatFee < 0 || rawFlatFee > 19.9) {
+    throw new ValidationError(
+      "Flat delivery fee must be a valid number between $0.00 and $19.90 AUD.",
+      400
+    );
+  }
+  const flatFee = roundToCents(rawFlatFee);
 
-  const cleanUrl = input.directOrderUrl?.trim()
+  const rawMinOrder = Number(input.minimumDirectOrderAud);
+  if (!Number.isFinite(rawMinOrder) || rawMinOrder < 0 || rawMinOrder > 120) {
+    throw new ValidationError(
+      "Minimum direct basket must be a valid number between $0 and $120 AUD.",
+      400
+    );
+  }
+  const minOrder = roundToCents(rawMinOrder);
+
+  const existingVenue = db.restaurants[rIdx];
+  const candidateUrl = input.directOrderUrl?.trim()
     ? input.directOrderUrl.trim()
     : `https://direct.bottomup.com.au/${existingVenue.slug}`;
+  const cleanUrl = validateDirectStorefrontUrl(candidateUrl);
 
-  const cleanPromo = input.directPromoNote?.trim()
-    ? input.directPromoNote.trim()
+  const rawPromo = input.directPromoNote?.trim() ?? "";
+  if (rawPromo.length > 180) {
+    throw new ValidationError(
+      "Direct promo note must be 180 characters or fewer.",
+      400
+    );
+  }
+
+  const cleanPromo = rawPromo
+    ? rawPromo
     : `0% Menu Markup · $0 Pickup or $${flatFee.toFixed(
         2
       )} Flat Kitchen Courier`;
@@ -824,6 +1004,9 @@ export async function updateRestaurantDirectConfig(
       (m) => m.restaurantId === updatedRestaurant.id
     );
     for (const item of venueDishes) {
+      const deepLink = new URL(cleanUrl);
+      deepLink.searchParams.set("item", item.id);
+
       newVenueDirectListings.push({
         id: `pl-${item.id}-direct`,
         menuItemId: item.id,
@@ -835,7 +1018,7 @@ export async function updateRestaurantDirectConfig(
         smallOrderFeeAud: 2.5,
         minBasketAud: updatedRestaurant.minimumDirectOrderAud,
         estimatedEtaMinutes: updatedRestaurant.prepTimeMinutes,
-        deepLinkUrl: `${cleanUrl}?item=${item.id}`,
+        deepLinkUrl: deepLink.toString(),
         promoNote: cleanPromo,
       });
     }
@@ -855,10 +1038,10 @@ export async function updateRestaurantDirectConfig(
   });
 
   if (isSupabaseConfigured()) {
-    const supabase = getSupabaseClient();
-    if (supabase) {
+    const serviceSupabase = getServiceSupabaseClient();
+    if (serviceSupabase) {
       try {
-        await supabase
+        await serviceSupabase
           .from("restaurants")
           .update({
             direct_order_available: updatedRestaurant.directOrderAvailable,
@@ -871,7 +1054,7 @@ export async function updateRestaurantDirectConfig(
           .eq("id", updatedRestaurant.id);
 
         if (updatedRestaurant.directOrderAvailable) {
-          await supabase.from("partner_listings").upsert(
+          await serviceSupabase.from("partner_listings").upsert(
             newVenueDirectListings.map((pl) => ({
               id: pl.id,
               menu_item_id: pl.menuItemId,
@@ -888,7 +1071,7 @@ export async function updateRestaurantDirectConfig(
             }))
           );
         } else {
-          await supabase
+          await serviceSupabase
             .from("partner_listings")
             .delete()
             .eq("restaurant_id", updatedRestaurant.id)
@@ -909,24 +1092,45 @@ export async function updateRestaurantDirectConfig(
 export async function launchWinBackCampaign(
   input: LaunchWinBackInput
 ): Promise<LaunchWinBackResult> {
+  if (!input.restaurantId || input.restaurantId.length > 80) {
+    throw new ValidationError("Valid restaurantId is required.", 400);
+  }
+  if (!input.menuItemId || input.menuItemId.length > 80) {
+    throw new ValidationError("Valid menuItemId is required.", 400);
+  }
+
   const db = await readLocalJsonDb();
 
   const venue = db.restaurants.find((r) => r.id === input.restaurantId);
   if (!venue) {
-    throw new Error("Restaurant not found.");
+    throw new ValidationError("Restaurant not found.", 404);
   }
 
   const itemIdx = db.menuItems.findIndex(
     (m) => m.id === input.menuItemId && m.restaurantId === venue.id
   );
   if (itemIdx === -1) {
-    throw new Error("Menu item not found for this restaurant.");
+    throw new ValidationError("Menu item not found for this restaurant.", 404);
   }
 
   const changelog = input.recipeUpdateChangelog.trim();
   if (changelog.length < 10) {
-    throw new Error(
-      "Please enter a meaningful Chef Recipe Upgrade Changelog (10+ characters)."
+    throw new ValidationError(
+      "Please enter a meaningful Chef Recipe Upgrade Changelog (10+ characters).",
+      400
+    );
+  }
+  if (changelog.length > 600) {
+    throw new ValidationError(
+      "Chef Recipe Upgrade Changelog must be 600 characters or fewer.",
+      400
+    );
+  }
+
+  if (input.title && input.title.trim().length > 180) {
+    throw new ValidationError(
+      "Campaign headline must be 180 characters or fewer.",
+      400
     );
   }
 
@@ -934,18 +1138,36 @@ export async function launchWinBackCampaign(
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, "");
-  if (cleanPromoCode.length < 3) {
-    throw new Error("Please enter a valid voucher code (3+ characters).");
+  if (cleanPromoCode.length < 3 || cleanPromoCode.length > 24) {
+    throw new ValidationError(
+      "Please enter a valid voucher code (3–24 alphanumeric characters).",
+      400
+    );
   }
 
   const voucherType =
     input.voucherType === "fixed_aud" ? "fixed_aud" : "percentage";
 
   const rawVal = Number(input.voucherValue);
+  if (!Number.isFinite(rawVal)) {
+    throw new ValidationError("Voucher value must be a valid number.", 400);
+  }
+
+  if (voucherType === "percentage" && (rawVal < 5 || rawVal > 50)) {
+    throw new ValidationError(
+      "Percentage voucher discount must be between 5% and 50%.",
+      400
+    );
+  }
+  if (voucherType === "fixed_aud" && (rawVal < 2 || rawVal > 30)) {
+    throw new ValidationError(
+      "Fixed AUD voucher discount must be between $2.00 and $30.00 AUD.",
+      400
+    );
+  }
+
   const voucherValue =
-    voucherType === "percentage"
-      ? Math.max(5, Math.min(50, Math.round(rawVal || 25)))
-      : roundToCents(Math.max(2, Math.min(30, rawVal || 8)));
+    voucherType === "percentage" ? Math.round(rawVal) : roundToCents(rawVal);
 
   const nowIso = new Date().toISOString();
   const targetItem = db.menuItems[itemIdx];
@@ -998,7 +1220,9 @@ export async function launchWinBackCampaign(
           50,
           Math.max(
             5,
-            Math.round((voucherValue / Math.max(1, targetItem.basePriceAud)) * 100)
+            Math.round(
+              (voucherValue / Math.max(1, targetItem.basePriceAud)) * 100
+            )
           )
         );
 
@@ -1040,10 +1264,10 @@ export async function launchWinBackCampaign(
   });
 
   if (isSupabaseConfigured()) {
-    const supabase = getSupabaseClient();
-    if (supabase) {
+    const serviceSupabase = getServiceSupabaseClient();
+    if (serviceSupabase) {
       try {
-        await supabase
+        await serviceSupabase
           .from("menu_items")
           .update({
             recipe_updated_at: updatedMenuItem.recipeUpdatedAt,
@@ -1051,7 +1275,7 @@ export async function launchWinBackCampaign(
           })
           .eq("id", updatedMenuItem.id);
 
-        await supabase.from("win_back_campaigns").insert({
+        await serviceSupabase.from("win_back_campaigns").insert({
           id: newCampaign.id,
           restaurant_id: newCampaign.restaurantId,
           menu_item_id: newCampaign.menuItemId,

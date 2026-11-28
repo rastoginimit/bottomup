@@ -37,7 +37,7 @@ export function parseRecipeVideoUrl(rawUrl: string): ParsedRecipeVideoUrl {
 
   let parsedUrl: URL;
   try {
-    const withProtocol = /^https?:\/\//i.test(trimmed)
+    const withProtocol = /^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed)
       ? trimmed
       : `https://${trimmed}`;
     parsedUrl = new URL(withProtocol);
@@ -51,7 +51,32 @@ export function parseRecipeVideoUrl(rawUrl: string): ParsedRecipeVideoUrl {
     };
   }
 
-  const host = parsedUrl.hostname.toLowerCase().replace(/^www\./, "");
+  if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
+    return {
+      valid: false,
+      normalizedUrl: trimmed,
+      videoPlatform: "YouTube",
+      suggestedFormatBadge: "Full Masterclass",
+      error: "Only https:// video URLs are supported.",
+    };
+  }
+
+  if (parsedUrl.username || parsedUrl.password) {
+    return {
+      valid: false,
+      normalizedUrl: "",
+      videoPlatform: "YouTube",
+      suggestedFormatBadge: "Full Masterclass",
+      error: "Video URLs must not contain embedded credentials.",
+    };
+  }
+
+  // Enforce HTTPS and strip URL fragments
+  parsedUrl.protocol = "https:";
+  parsedUrl.hash = "";
+
+  const rawHost = parsedUrl.hostname.toLowerCase();
+  const host = rawHost.replace(/^www\./, "");
   const pathname = parsedUrl.pathname;
 
   // 1. youtu.be/<id>
@@ -143,10 +168,12 @@ export function parseRecipeVideoUrl(rawUrl: string): ParsedRecipeVideoUrl {
     };
   }
 
-  // 4. TikTok
+  // 4. TikTok (strict subdomain allowlist)
   if (
-    host === "tiktok.com" ||
-    host.endsWith(".tiktok.com")
+    rawHost === "tiktok.com" ||
+    rawHost === "www.tiktok.com" ||
+    rawHost === "m.tiktok.com" ||
+    rawHost === "vm.tiktok.com"
   ) {
     return {
       valid: true,

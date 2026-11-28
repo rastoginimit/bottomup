@@ -1,33 +1,54 @@
 import { NextRequest, NextResponse } from "next/server";
 import { updateRestaurantDirectConfig } from "@/lib/db/repository";
+import {
+  authorizeB2BMutation,
+  enforceRateLimit,
+  readBoundedJson,
+  safeErrorResponse,
+  ValidationError,
+} from "@/lib/security";
 import { UpdateDirectConfigInput } from "@/types/domain";
 
 export async function PATCH(request: NextRequest) {
   try {
-    const body = (await request.json()) as Partial<UpdateDirectConfigInput>;
+    authorizeB2BMutation(request);
+    enforceRateLimit(request, "b2b:direct-config", 15, 60_000);
+
+    const body = await readBoundedJson<Partial<UpdateDirectConfigInput>>(
+      request,
+      12_288
+    );
 
     if (!body.restaurantId || typeof body.restaurantId !== "string") {
-      return NextResponse.json(
-        { ok: false, error: "restaurantId is required." },
-        { status: 400 }
-      );
+      throw new ValidationError("restaurantId is required.", 400);
     }
 
     const result = await updateRestaurantDirectConfig({
       restaurantId: body.restaurantId,
       directOrderAvailable: Boolean(body.directOrderAvailable),
-      directDeliveryFlatFeeAud: Number(body.directDeliveryFlatFeeAud ?? 3.9),
-      minimumDirectOrderAud: Number(body.minimumDirectOrderAud ?? 20),
-      directOrderUrl: body.directOrderUrl,
-      directPromoNote: body.directPromoNote,
+      directDeliveryFlatFeeAud:
+        body.directDeliveryFlatFeeAud !== undefined
+          ? Number(body.directDeliveryFlatFeeAud)
+          : 3.9,
+      minimumDirectOrderAud:
+        body.minimumDirectOrderAud !== undefined
+          ? Number(body.minimumDirectOrderAud)
+          : 20,
+      directOrderUrl:
+        typeof body.directOrderUrl === "string"
+          ? body.directOrderUrl
+          : undefined,
+      directPromoNote:
+        typeof body.directPromoNote === "string"
+          ? body.directPromoNote
+          : undefined,
     });
 
     return NextResponse.json({ ok: true, result });
   } catch (err) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "Failed to update restaurant direct ordering config.";
-    return NextResponse.json({ ok: false, error: message }, { status: 400 });
+    return safeErrorResponse(
+      err,
+      "Failed to update restaurant direct ordering config."
+    );
   }
 }

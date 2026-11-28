@@ -1,26 +1,44 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createDishReview } from "@/lib/db/repository";
+import {
+  enforceRateLimit,
+  readBoundedJson,
+  safeErrorResponse,
+  ValidationError,
+  verifySameOrigin,
+} from "@/lib/security";
 import { CreateReviewInput } from "@/types/domain";
 
 export async function POST(request: NextRequest) {
   try {
-    const body = (await request.json()) as Partial<CreateReviewInput>;
+    verifySameOrigin(request);
+    enforceRateLimit(request, "reviews:create", 15, 60_000);
+
+    const body = await readBoundedJson<Partial<CreateReviewInput>>(
+      request,
+      16_384
+    );
 
     if (!body.menuItemId || typeof body.menuItemId !== "string") {
-      return NextResponse.json(
-        { ok: false, error: "menuItemId is required." },
-        { status: 400 }
-      );
+      throw new ValidationError("menuItemId is required.", 400);
     }
+
+    const rating = body.rating !== undefined ? Number(body.rating) : 5;
 
     const result = await createDishReview({
       menuItemId: body.menuItemId,
       reviewerName: String(body.reviewerName ?? "Local Foodie"),
-      rating: Number(body.rating ?? 5),
-      tasteScore: Number(body.tasteScore ?? body.rating ?? 5),
-      portionScore: Number(body.portionScore ?? body.rating ?? 5),
-      valueScore: Number(body.valueScore ?? body.rating ?? 5),
-      spiceAccuracyScore: Number(body.spiceAccuracyScore ?? body.rating ?? 5),
+      rating,
+      tasteScore:
+        body.tasteScore !== undefined ? Number(body.tasteScore) : rating,
+      portionScore:
+        body.portionScore !== undefined ? Number(body.portionScore) : rating,
+      valueScore:
+        body.valueScore !== undefined ? Number(body.valueScore) : rating,
+      spiceAccuracyScore:
+        body.spiceAccuracyScore !== undefined
+          ? Number(body.spiceAccuracyScore)
+          : rating,
       selectedTags: Array.isArray(body.selectedTags) ? body.selectedTags : [],
       comment: String(body.comment ?? ""),
       orderedVia: body.orderedVia ?? "Dine-In",
@@ -28,8 +46,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ ok: true, result }, { status: 201 });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to save dish review.";
-    return NextResponse.json({ ok: false, error: message }, { status: 400 });
+    return safeErrorResponse(err, "Failed to save dish review.");
   }
 }

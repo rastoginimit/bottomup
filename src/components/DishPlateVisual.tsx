@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { isSafeDishImageUrl } from "@/lib/url-safety";
 import { PlateIllustration } from "@/types/domain";
 
 interface DishPlateVisualProps {
@@ -78,7 +79,7 @@ export function DishPlateVisual({
   const style =
     BACKDROP_STYLES[illustration] ?? BACKDROP_STYLES["street-snacks"];
 
-  if (imageUrl && !imgFailed) {
+  if (imageUrl && isSafeDishImageUrl(imageUrl) && !imgFailed) {
     return (
       <div
         className={`relative overflow-hidden bg-gradient-to-br ${style.bg} ${className}`}
@@ -87,6 +88,8 @@ export function DishPlateVisual({
         <img
           src={imageUrl}
           alt={dishName}
+          loading="lazy"
+          referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}
           className="h-full w-full object-cover"
         />

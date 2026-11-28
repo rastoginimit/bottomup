@@ -1,22 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
 import { upvoteRecipeVideo } from "@/lib/db/repository";
+import {
+  enforceRateLimit,
+  readBoundedJson,
+  safeErrorResponse,
+  ValidationError,
+  verifySameOrigin,
+} from "@/lib/security";
 
 export async function POST(request: NextRequest) {
   try {
-    const body = (await request.json()) as { recipeId?: string };
+    verifySameOrigin(request);
+    enforceRateLimit(request, "recipes:upvote", 25, 60_000);
+
+    const body = await readBoundedJson<{ recipeId?: string }>(request, 4_096);
 
     if (!body.recipeId || typeof body.recipeId !== "string") {
-      return NextResponse.json(
-        { ok: false, error: "recipeId is required." },
-        { status: 400 }
-      );
+      throw new ValidationError("recipeId is required.", 400);
     }
 
     const recipe = await upvoteRecipeVideo(body.recipeId);
     return NextResponse.json({ ok: true, recipe });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to upvote recipe.";
-    return NextResponse.json({ ok: false, error: message }, { status: 400 });
+    return safeErrorResponse(err, "Failed to upvote recipe.");
   }
 }
