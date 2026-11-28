@@ -9,6 +9,7 @@ import {
   Minus,
   Plus,
   ShoppingBag,
+  Sparkles,
   Star,
   Store,
   Tag,
@@ -20,6 +21,7 @@ import {
   MenuItem,
   PartnerListing,
   Restaurant,
+  WinBackCampaign,
 } from "@/types/domain";
 import { DishPlateVisual } from "@/components/DishPlateVisual";
 import { ParadoxBadge } from "@/components/ParadoxBadge";
@@ -30,6 +32,7 @@ interface DishCardProps {
   venueTopDish?: MenuItem;
   partnerListings: PartnerListing[];
   recipeSummary?: { count: number; minHomeCostAud: number };
+  activeWinBack?: WinBackCampaign;
   cartQty: number;
   onUpdateCartQty: (menuItemId: string, nextQty: number) => void;
   onInspectDish: (
@@ -47,6 +50,7 @@ export function DishCard({
   venueTopDish,
   partnerListings,
   recipeSummary,
+  activeWinBack,
   cartQty,
   onUpdateCartQty,
   onInspectDish,
@@ -173,6 +177,30 @@ export function DishCard({
             Venue {restaurant.venueRating.toFixed(1)}★
           </span>
         </div>
+
+        {/* Verified Chef Recipe Upgrade & Win-Back Trust Callout */}
+        {(item.recipeUpdatedAt || activeWinBack) && (
+          <button
+            type="button"
+            onClick={() => onInspectDish(item, "reviews")}
+            className="mt-2 flex items-center justify-between gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-left text-[11px] font-bold text-emerald-950 hover:bg-emerald-100/80 transition-colors cursor-pointer tabular-nums"
+          >
+            <span className="inline-flex items-center gap-1 truncate">
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
+              <span className="truncate">
+                ✨ Chef Updated Recipe
+                {activeWinBack
+                  ? ` · ${
+                      activeWinBack.voucherType === "fixed_aud"
+                        ? `$${activeWinBack.voucherValue.toFixed(0)} OFF`
+                        : `${activeWinBack.voucherValue}% OFF`
+                    } (${activeWinBack.promoCode})`
+                  : ""}
+              </span>
+            </span>
+            <span className="shrink-0 underline text-[10px]">Details →</span>
+          </button>
+        )}
 
         {/* Overhyped Trap Context Callout explaining WHY the venue rating is high */}
         {paradox.badgeType === "overhyped-trap" &&

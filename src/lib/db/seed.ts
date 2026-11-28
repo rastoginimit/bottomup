@@ -2,6 +2,7 @@ import { recalculateMenuItemAggregates, roundToCents } from "@/lib/domain-math";
 import {
   BottomUpDatabase,
   DiagnosticAlert,
+  DirectOrderRecord,
   DishReview,
   MenuItem,
   OrderChannel,
@@ -76,6 +77,8 @@ const RESTAURANTS: Restaurant[] = [
     prepTimeMinutes: 25,
     minimumDirectOrderAud: 25,
     directDeliveryFlatFeeAud: 3.9,
+    directOrderUrl: "https://direct.bottomup.com.au/crown-st-spice-room",
+    directPromoNote: "0% Commission Direct · Complimentary Mint Chutney over $40",
     abn: "51 824 753 190",
   },
   {
@@ -100,6 +103,8 @@ const RESTAURANTS: Restaurant[] = [
     prepTimeMinutes: 20,
     minimumDirectOrderAud: 18,
     directDeliveryFlatFeeAud: 2.9,
+    directOrderUrl: "https://direct.bottomup.com.au/glebe-point-dhaba",
+    directPromoNote: "0% Markup Direct · Free Roasted Papadums on Direct Orders $30+",
     abn: "64 291 884 012",
   },
   {
@@ -1474,6 +1479,9 @@ const MENU_SPECS: SeedMenuItemSpec[] = [
     isAvailable: true,
     prepTimeMinutes: 14,
     plateIllustration: "char-kway-teow",
+    recipeUpdatedAt: "2026-11-26T06:30:00.000Z",
+    recipeUpdateChangelog:
+      "Installed a new 110,000 BTU cast-iron jet burner and switched to single-portion carbon-steel wok searing with crispy pork lardons & reduced dark soy by 30%.",
     tasteBias: 3,
     portionBias: 4,
     valueBias: 3,
@@ -1682,6 +1690,8 @@ function buildPartnerListings(
     const prep = venue?.prepTimeMinutes ?? 22;
 
     if (venue?.directOrderAvailable) {
+      const baseDirectUrl =
+        venue.directOrderUrl || `https://direct.bottomup.com.au/${venue.slug}`;
       listings.push({
         id: `pl-${item.id}-direct`,
         menuItemId: item.id,
@@ -1693,8 +1703,10 @@ function buildPartnerListings(
         smallOrderFeeAud: 2.5,
         minBasketAud: venue.minimumDirectOrderAud,
         estimatedEtaMinutes: prep,
-        deepLinkUrl: `https://direct.bottomup.com.au/${venue.slug}?item=${item.id}`,
-        promoNote: `0% Menu Markup · $0 Pickup or $${venue.directDeliveryFlatFeeAud.toFixed(2)} Flat Kitchen Courier`,
+        deepLinkUrl: `${baseDirectUrl}?item=${item.id}`,
+        promoNote:
+          venue.directPromoNote ||
+          `0% Menu Markup · $0 Pickup or $${venue.directDeliveryFlatFeeAud.toFixed(2)} Flat Kitchen Courier`,
       });
     }
 
@@ -2150,6 +2162,7 @@ const SEED_DIAGNOSTIC_ALERTS: DiagnosticAlert[] = [
     restaurantId: "rest-crown-spice",
     menuItemId: "item-crown-daal",
     severity: "critical",
+    status: "open",
     title: "Severe Dish Paradox: House Daal Makhni (-1.3★ Below Your 4.6★ Venue Avg)",
     paradoxDelta: -1.3,
     peerBenchmarkRating5km: 4.4,
@@ -2168,6 +2181,7 @@ const SEED_DIAGNOSTIC_ALERTS: DiagnosticAlert[] = [
     restaurantId: "rest-oxford-moderne",
     menuItemId: "item-oxford-daal",
     severity: "critical",
+    status: "open",
     title: "Menu Drag Alert: Truffle Daal Makhni (-1.1★ Below Your 4.7★ Venue Avg)",
     paradoxDelta: -1.1,
     peerBenchmarkRating5km: 4.4,
@@ -2186,6 +2200,7 @@ const SEED_DIAGNOSTIC_ALERTS: DiagnosticAlert[] = [
     restaurantId: "rest-flinders-pavilion",
     menuItemId: "item-flinders-daal",
     severity: "critical",
+    status: "open",
     title: "CBD Benchmark Gap: House Daal Makhni (-1.2★ vs Venue · 1.5★ Behind Fitzroy Leader)",
     paradoxDelta: -1.2,
     peerBenchmarkRating5km: 4.3,
@@ -2204,6 +2219,8 @@ const SEED_DIAGNOSTIC_ALERTS: DiagnosticAlert[] = [
     restaurantId: "rest-swan-corner",
     menuItemId: "item-swan-laksa",
     severity: "warning",
+    status: "acknowledged",
+    acknowledgedAt: "2026-11-26T04:20:00.000Z",
     title: "Category Overreach: Pub Curry Laksa Bowl (-1.0★ Below Your 4.5★ Venue Avg)",
     paradoxDelta: -1.0,
     peerBenchmarkRating5km: 4.2,
@@ -2218,10 +2235,31 @@ const SEED_DIAGNOSTIC_ALERTS: DiagnosticAlert[] = [
     createdAt: "2026-11-25T09:00:00.000Z",
   },
   {
+    id: "alert-chapel-ckt",
+    restaurantId: "rest-chapel-hawker",
+    menuItemId: "item-chapel-ckt",
+    severity: "warning",
+    status: "resolved",
+    resolved: true,
+    resolvedAt: "2026-11-26T06:30:00.000Z",
+    title: "Resolved Wok-Hei Deficit: Wok-Charred Char Kway Teow (-0.7★ vs Venue)",
+    paradoxDelta: -0.7,
+    peerBenchmarkRating5km: 4.1,
+    peerCount5km: 2,
+    topComplaintTags: ["Soggy Texture", "Lacks Smoke"],
+    rootCauseHypothesis:
+      "Multi-portion batching cooled the pan below Maillard threshold and excess dark soy softened noodles.",
+    recommendedFix:
+      "Switch to single-portion 110k BTU jet-burner sear and launch 25% Win-Back invite to past reviewers.",
+    estimatedMonthlyRevenueAtRiskAud: 1850,
+    createdAt: "2026-11-22T09:00:00.000Z",
+  },
+  {
     id: "alert-glebe-gem",
     restaurantId: "rest-glebe-dhaba",
     menuItemId: "item-glebe-daal",
     severity: "opportunity",
+    status: "open",
     title: "Hidden Gem Growth Engine: #1 Ranked Daal Makhni in Sydney (+1.0★ Above Venue)",
     paradoxDelta: 1.0,
     peerBenchmarkRating5km: 4.1,
@@ -2239,38 +2277,164 @@ const SEED_DIAGNOSTIC_ALERTS: DiagnosticAlert[] = [
 
 const SEED_WIN_BACK_CAMPAIGNS: WinBackCampaign[] = [
   {
-    id: "wb-crown-daal-v2",
-    restaurantId: "rest-crown-spice",
-    menuItemId: "item-crown-daal",
-    diagnosticAlertId: "alert-crown-daal",
-    title: "New Overnight Coal-Smoked Daal Recipe — 25% Off Re-Taste Invite",
+    id: "wb-chapel-ckt-wokhei",
+    restaurantId: "rest-chapel-hawker",
+    menuItemId: "item-chapel-ckt",
+    diagnosticAlertId: "alert-chapel-ckt",
+    title: "New 110k BTU Jet-Burner Char Kway Teow — 25% Off Re-Taste Invite",
     chefNote:
-      "We heard BottomUp diners loud and clear! We've retired afternoon batching and moved our black urad dal to an 18-hour overnight iron-pot simmer with live coal dhungar smoke. Come put our new batch to the test on us.",
+      "You told us our Char Kway Teow lacked wok smoke — we listened! We installed a dedicated 110,000 BTU cast-iron wok burner and now sear every plate strictly one portion at a time with crispy lardons.",
+    voucherType: "percentage",
+    voucherValue: 25,
     discountPct: 25,
-    promoCode: "SMOKYDAAL25",
+    promoCode: "WOKHEI25",
     targetCohortDescription:
-      "Diners in Inner Sydney (<= 5km) who rated House Daal Makhni <= 3★ or tagged 'Lacks Smoke'",
-    targetedReviewerCount: 38,
-    redemptionsCount: 11,
+      "South Yarra & Richmond diners (<= 5km) who rated Wok-Charred Char Kway Teow < 4★ or tagged 'Lacks Smoke'",
+    targetedReviewerCount: 29,
+    redemptionsCount: 12,
     status: "active",
-    launchedAt: "2026-11-25T11:00:00.000Z",
+    launchedAt: "2026-11-26T06:35:00.000Z",
   },
   {
-    id: "wb-flinders-daal-chef",
-    restaurantId: "rest-flinders-pavilion",
-    menuItemId: "item-flinders-daal",
-    diagnosticAlertId: "alert-flinders-daal",
-    title: "Cultured Butter 16-Hour Daal Upgrade — Complimentary Cheese Naan + 20% Off",
+    id: "wb-lygon-naan-5off",
+    restaurantId: "rest-lygon-haveli",
+    menuItemId: "item-lygon-naan",
+    title: "Maffra Aged Cheddar Tandoor Upgrade — $5.00 Off Direct Basket",
     chefNote:
-      "Our Flinders Lane kitchen now slow-folds Yarra Valley cultured butter into 16-hour simmered urad lentils. Re-order Direct and let us earn back that 5th star.",
+      "We've swapped processed cheese blend for grated Maffra aged cheddar & fresh crushed garlic brushed straight out of our clay tandoor.",
+    voucherType: "fixed_aud",
+    voucherValue: 5,
     discountPct: 20,
-    promoCode: "FLINDERSDAAL20",
+    promoCode: "CRISPYNAAN5",
     targetCohortDescription:
-      "Melbourne CBD & Fitzroy diners who reviewed Daal Makhni within 5km in the past 60 days",
-    targetedReviewerCount: 44,
-    redemptionsCount: 9,
+      "Carlton diners who reviewed Garlic Cheese Naan < 4★ in the past 60 days",
+    targetedReviewerCount: 22,
+    redemptionsCount: 8,
     status: "active",
-    launchedAt: "2026-11-26T08:00:00.000Z",
+    launchedAt: "2026-11-25T09:15:00.000Z",
+  },
+];
+
+const SEED_DIRECT_ORDERS: DirectOrderRecord[] = [
+  {
+    id: "ORD-SYD-901",
+    restaurantId: "rest-crown-spice",
+    customerName: "Priya Subramanian",
+    fulfillmentType: "Direct Delivery",
+    items: [
+      { menuItemId: "item-crown-butter-chicken", name: "Old Delhi Butter Chicken", quantity: 1, unitPriceAud: 29.5 },
+      { menuItemId: "item-crown-naan", name: "Truffle Garlic Cheese Naan", quantity: 2, unitPriceAud: 9.5 },
+    ],
+    subtotalAud: 48.5,
+    feeAud: 3.9,
+    totalAud: 52.4,
+    savedVsAggregatorAud: 19.22,
+    createdAt: "2026-11-27T08:15:00.000Z",
+  },
+  {
+    id: "ORD-SYD-902",
+    restaurantId: "rest-crown-spice",
+    customerName: "Lachlan Fraser",
+    fulfillmentType: "Pickup",
+    items: [
+      { menuItemId: "item-crown-butter-chicken", name: "Old Delhi Butter Chicken", quantity: 2, unitPriceAud: 29.5 },
+      { menuItemId: "item-crown-paneer", name: "Chargrilled Achari Paneer Tikka", quantity: 1, unitPriceAud: 22.0 },
+    ],
+    subtotalAud: 81.0,
+    feeAud: 0,
+    totalAud: 81.0,
+    savedVsAggregatorAud: 14.58,
+    createdAt: "2026-11-26T20:40:00.000Z",
+  },
+  {
+    id: "ORD-SYD-903",
+    restaurantId: "rest-glebe-dhaba",
+    customerName: "Aarav Mehta",
+    fulfillmentType: "Direct Delivery",
+    items: [
+      { menuItemId: "item-glebe-daal", name: "24-Hour Charcoal Daal Makhni", quantity: 2, unitPriceAud: 19.5 },
+      { menuItemId: "item-glebe-naan", name: "Tandoori Garlic Cheese Naan", quantity: 3, unitPriceAud: 6.5 },
+    ],
+    subtotalAud: 58.5,
+    feeAud: 2.9,
+    totalAud: 61.4,
+    savedVsAggregatorAud: 21.89,
+    createdAt: "2026-11-27T07:50:00.000Z",
+  },
+  {
+    id: "ORD-SYD-904",
+    restaurantId: "rest-glebe-dhaba",
+    customerName: "Chloe Nguyen",
+    fulfillmentType: "Pickup",
+    items: [
+      { menuItemId: "item-glebe-daal", name: "24-Hour Charcoal Daal Makhni", quantity: 1, unitPriceAud: 19.5 },
+      { menuItemId: "item-glebe-chaat", name: "Amritsari Samosa Chaat", quantity: 1, unitPriceAud: 13.5 },
+    ],
+    subtotalAud: 33.0,
+    feeAud: 0,
+    totalAud: 33.0,
+    savedVsAggregatorAud: 5.94,
+    createdAt: "2026-11-26T19:10:00.000Z",
+  },
+  {
+    id: "ORD-MEL-905",
+    restaurantId: "rest-brunswick-charcoal",
+    customerName: "Mei-Ling Tan",
+    fulfillmentType: "Direct Delivery",
+    items: [
+      { menuItemId: "item-brunswick-daal", name: "Old Delhi Ironbark Daal Makhni", quantity: 2, unitPriceAud: 20.0 },
+      { menuItemId: "item-brunswick-naan", name: "Blistered Garlic Cheese Naan", quantity: 2, unitPriceAud: 6.5 },
+    ],
+    subtotalAud: 53.0,
+    feeAud: 3.2,
+    totalAud: 56.2,
+    savedVsAggregatorAud: 19.85,
+    createdAt: "2026-11-27T08:05:00.000Z",
+  },
+  {
+    id: "ORD-MEL-906",
+    restaurantId: "rest-swan-corner",
+    customerName: "Hamish MacLeod",
+    fulfillmentType: "Direct Delivery",
+    items: [
+      { menuItemId: "item-swan-parmi", name: "Free-Range Chicken Parmigiana", quantity: 2, unitPriceAud: 28.5 },
+      { menuItemId: "item-swan-chips", name: "Triple-Cooked Duck Fat Chips", quantity: 1, unitPriceAud: 13.5 },
+    ],
+    subtotalAud: 70.5,
+    feeAud: 3.9,
+    totalAud: 74.4,
+    savedVsAggregatorAud: 24.75,
+    createdAt: "2026-11-26T21:00:00.000Z",
+  },
+  {
+    id: "ORD-SYD-907",
+    restaurantId: "rest-redfern-laneway",
+    customerName: "Liam O'Connor",
+    fulfillmentType: "Direct Delivery",
+    items: [
+      { menuItemId: "item-redfern-laksa", name: "Sarawak King Prawn Curry Laksa", quantity: 2, unitPriceAud: 23.5 },
+    ],
+    subtotalAud: 47.0,
+    feeAud: 3.5,
+    totalAud: 50.5,
+    savedVsAggregatorAud: 17.61,
+    createdAt: "2026-11-26T18:30:00.000Z",
+  },
+  {
+    id: "ORD-SYD-908",
+    restaurantId: "rest-king-tandoor",
+    customerName: "Zara Haddad",
+    fulfillmentType: "Pickup",
+    items: [
+      { menuItemId: "item-king-daal", name: "Punjabi Daal Makhni", quantity: 1, unitPriceAud: 21.5 },
+      { menuItemId: "item-king-paneer", name: "Tandoori Paneer Tikka", quantity: 1, unitPriceAud: 19.5 },
+      { menuItemId: "item-king-naan", name: "Brushed Garlic Cheese Naan", quantity: 2, unitPriceAud: 7.0 },
+    ],
+    subtotalAud: 55.0,
+    feeAud: 0,
+    totalAud: 55.0,
+    savedVsAggregatorAud: 9.9,
+    createdAt: "2026-11-25T20:15:00.000Z",
   },
 ];
 
@@ -2304,6 +2468,8 @@ export function createSeedDatabase(): BottomUpDatabase {
       isAvailable: spec.isAvailable,
       prepTimeMinutes: spec.prepTimeMinutes,
       plateIllustration: spec.plateIllustration,
+      recipeUpdatedAt: spec.recipeUpdatedAt,
+      recipeUpdateChangelog: spec.recipeUpdateChangelog,
     };
 
     const hydrated = recalculateMenuItemAggregates(baseItem, itemReviews);
@@ -2318,7 +2484,7 @@ export function createSeedDatabase(): BottomUpDatabase {
   const partnerListings = buildPartnerListings(computedMenuItems, RESTAURANTS);
 
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     restaurants: RESTAURANTS,
     menuItems: computedMenuItems,
     dishReviews: allReviews,
@@ -2326,7 +2492,7 @@ export function createSeedDatabase(): BottomUpDatabase {
     recipeVideos: SEED_RECIPE_VIDEOS,
     diagnosticAlerts: SEED_DIAGNOSTIC_ALERTS,
     winBackCampaigns: SEED_WIN_BACK_CAMPAIGNS,
-    directOrders: [],
+    directOrders: SEED_DIRECT_ORDERS,
     lastUpdatedAt: "2026-11-27T09:00:00.000Z",
   };
 }

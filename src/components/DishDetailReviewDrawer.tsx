@@ -6,7 +6,9 @@ import {
   Bike,
   CheckCircle2,
   ChefHat,
+  ClipboardCheck,
   Compass,
+  Copy,
   ExternalLink,
   Film,
   Flame,
@@ -21,6 +23,7 @@ import {
   Sparkles,
   Star,
   Store,
+  Tag,
   Trophy,
   X,
   Zap,
@@ -44,6 +47,7 @@ import {
   POSITIVE_SENTIMENT_TAGS,
   RecipeVideo,
   Restaurant,
+  WinBackCampaign,
 } from "@/types/domain";
 import { DishPlateVisual } from "@/components/DishPlateVisual";
 import { ParadoxBadge } from "@/components/ParadoxBadge";
@@ -64,6 +68,7 @@ interface DishDetailReviewDrawerProps {
   allReviews: DishReview[];
   allPartnerListings: PartnerListing[];
   allRecipeVideos: RecipeVideo[];
+  allWinBackCampaigns: WinBackCampaign[];
   fulfillmentMode: FulfillmentMode;
   onChangeFulfillmentMode: (mode: FulfillmentMode) => void;
   hasDeliveryPass: boolean;
@@ -444,6 +449,7 @@ export function DishDetailReviewDrawer({
   allReviews,
   allPartnerListings,
   allRecipeVideos,
+  allWinBackCampaigns,
   fulfillmentMode,
   onChangeFulfillmentMode,
   hasDeliveryPass,
@@ -458,6 +464,9 @@ export function DishDetailReviewDrawer({
   onClose,
 }: DishDetailReviewDrawerProps) {
   const [pickerSearch, setPickerSearch] = useState("");
+  const [copiedPromoItemId, setCopiedPromoItemId] = useState<string | null>(
+    null
+  );
   const [compareQtyState, setCompareQtyState] = useState<{
     itemId: string | undefined;
     qty: number;
@@ -538,6 +547,15 @@ export function DishDetailReviewDrawer({
     );
   }, [item, allRecipeVideos]);
 
+  const activeWinBack = useMemo(() => {
+    if (!item) return null;
+    return (
+      allWinBackCampaigns.find(
+        (c) => c.menuItemId === item.id && c.status === "active"
+      ) ?? null
+    );
+  }, [item, allWinBackCampaigns]);
+
   const benchmark5km = useMemo(() => {
     if (!item || !restaurant) return null;
     return get5kmDishBenchmarks(
@@ -591,6 +609,24 @@ export function DishDetailReviewDrawer({
           ...matchingRecipes.map((r) => r.prepTimeMinutes + r.cookTimeMinutes)
         )
       : null;
+
+  const best5kmPeer =
+    benchmark5km && benchmark5km.peers.length > 0
+      ? {
+          item: benchmark5km.peers[0].menuItem,
+          restaurant: benchmark5km.peers[0].restaurant,
+        }
+      : { item, restaurant };
+
+  const handleCopyPromoCode = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedPromoItemId(item.id);
+      setTimeout(() => setCopiedPromoItemId(null), 2500);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
 
   return (
     <div
@@ -802,6 +838,104 @@ export function DishDetailReviewDrawer({
 
         {/* Tab Panels */}
         <div className="flex-1 p-5 sm:p-7 space-y-6">
+          {/* Verified Chef Updated Recipe + Win-Back Offer Banner */}
+          {(item.recipeUpdatedAt || activeWinBack) && (
+            <section
+              aria-label="Chef Updated Recipe and Win-Back Offer"
+              className="rounded-2xl border-2 border-emerald-400 bg-gradient-to-br from-emerald-50 via-white to-amber-50/70 p-4 sm:p-5 shadow-xs space-y-3"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="space-y-1">
+                  <div className="inline-flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-2.5 py-0.5 text-[11px] font-extrabold text-white">
+                      <Sparkles className="h-3 w-3 text-amber-300" />
+                      <span>
+                        ✨ Chef Updated Recipe
+                        {activeWinBack
+                          ? ` + Win-Back Offer (${activeWinBack.promoCode})`
+                          : ""}
+                      </span>
+                    </span>
+                    {(item.recipeUpdatedAt || activeWinBack?.launchedAt) && (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-900 border border-emerald-200 tabular-nums">
+                        Updated{" "}
+                        {new Date(
+                          item.recipeUpdatedAt ?? activeWinBack!.launchedAt
+                        ).toLocaleDateString("en-AU", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })}
+                      </span>
+                    )}
+                  </div>
+                  {activeWinBack && (
+                    <h3 className="font-editorial text-base font-bold text-stone-900">
+                      {activeWinBack.title}
+                    </h3>
+                  )}
+                </div>
+
+                {activeWinBack && (
+                  <span className="inline-flex items-center gap-1 rounded-xl bg-amber-400 px-2.5 py-1 text-xs font-extrabold text-stone-950 border border-amber-500 tabular-nums">
+                    <Tag className="h-3.5 w-3.5" />
+                    {activeWinBack.voucherType === "fixed_aud"
+                      ? `${formatAud(activeWinBack.voucherValue)} OFF`
+                      : `${activeWinBack.voucherValue}% OFF`}
+                  </span>
+                )}
+              </div>
+
+              {(item.recipeUpdateChangelog || activeWinBack?.chefNote) && (
+                <p className="text-xs leading-relaxed text-stone-700 rounded-xl bg-white/90 p-3 border border-emerald-200/80">
+                  <strong className="text-emerald-950">
+                    Kitchen Changelog:{" "}
+                  </strong>
+                  {item.recipeUpdateChangelog || activeWinBack?.chefNote}
+                </p>
+              )}
+
+              {activeWinBack && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] text-stone-600">
+                    Invited cohort: {activeWinBack.targetCohortDescription}
+                  </span>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopyPromoCode(activeWinBack.promoCode)
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-700 bg-white px-3 py-1.5 text-xs font-extrabold text-emerald-900 hover:bg-emerald-50 transition-colors cursor-pointer tabular-nums"
+                    >
+                      {copiedPromoItemId === item.id ? (
+                        <>
+                          <ClipboardCheck className="h-3.5 w-3.5 text-emerald-700" />
+                          <span>✓ Copied {activeWinBack.promoCode}!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5 text-emerald-700" />
+                          <span>Copy Promo Code ({activeWinBack.promoCode})</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onAddQtyToCart(item.id, 1, true)}
+                      className="inline-flex items-center gap-1 rounded-xl bg-emerald-800 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-900 transition-colors cursor-pointer"
+                    >
+                      <ShoppingBag className="h-3.5 w-3.5 text-amber-300" />
+                      <span>Re-Taste via Smart Cart →</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
           {/* ================= TAB 1: ORDER & PRICES ================= */}
           {activeTab === "order" && (
             <>
@@ -1210,7 +1344,15 @@ export function DishDetailReviewDrawer({
                       key={rv.id}
                       recipe={rv}
                       referenceTakeawayPriceAud={item.basePriceAud}
+                      bestLocalMatch={best5kmPeer}
                       onUpvote={onRecipeUpvoted}
+                      onAddBestLocalToCart={(menuItemId) =>
+                        onAddQtyToCart(menuItemId, 1, true)
+                      }
+                      onInspectBestLocalDish={(peerDish) => {
+                        onSelectDish(peerDish);
+                        setActiveTab("order");
+                      }}
                     />
                   ))}
                 </div>

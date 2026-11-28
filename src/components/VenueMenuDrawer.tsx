@@ -10,6 +10,7 @@ import {
   Minus,
   Plus,
   ShoppingBag,
+  Sparkles,
   Star,
   Tag,
   X,
@@ -22,6 +23,7 @@ import {
   MenuItem,
   PartnerListing,
   Restaurant,
+  WinBackCampaign,
 } from "@/types/domain";
 import { DishPlateVisual } from "@/components/DishPlateVisual";
 import { ParadoxBadge } from "@/components/ParadoxBadge";
@@ -30,6 +32,7 @@ interface VenueMenuDrawerProps {
   restaurant: Restaurant | null;
   menuItems: MenuItem[];
   partnerListings: PartnerListing[];
+  winBackCampaigns: WinBackCampaign[];
   cartQtyMap: Map<string, number>;
   onUpdateCartQty: (menuItemId: string, nextQty: number) => void;
   onClose: () => void;
@@ -42,6 +45,7 @@ export function VenueMenuDrawer({
   restaurant,
   menuItems,
   partnerListings,
+  winBackCampaigns,
   cartQtyMap,
   onUpdateCartQty,
   onClose,
@@ -307,6 +311,9 @@ export function VenueMenuDrawer({
                 partnerListings
               );
               const cartQty = cartQtyMap.get(item.id) ?? 0;
+              const activeWinBack = winBackCampaigns.find(
+                (wb) => wb.menuItemId === item.id && wb.status === "active"
+              );
 
               return (
                 <div
@@ -327,6 +334,21 @@ export function VenueMenuDrawer({
                         {item.category}
                       </span>
                       <ParadoxBadge paradox={paradox} size="sm" />
+                      {(item.recipeUpdatedAt || activeWinBack) && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-900 border border-emerald-300 tabular-nums">
+                          <Sparkles className="h-3 w-3 text-emerald-700" />
+                          ✨ Chef Updated Recipe
+                          {activeWinBack
+                            ? ` · ${activeWinBack.promoCode} (${
+                                activeWinBack.voucherType === "fixed_aud"
+                                  ? `$${activeWinBack.voucherValue.toFixed(
+                                      0
+                                    )} OFF`
+                                  : `${activeWinBack.voucherValue}% OFF`
+                              })`
+                            : ""}
+                        </span>
+                      )}
                     </div>
 
                     <h4 className="mt-1 text-base font-bold text-stone-900">

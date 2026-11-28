@@ -41,8 +41,10 @@ import {
   RecipeVideo,
   Restaurant,
   VenuePlatformLeg,
+  WinBackCampaign,
 } from "@/types/domain";
-import { Navbar } from "@/components/Navbar";
+import { Navbar, WorkspaceMode } from "@/components/Navbar";
+import { B2BOwnerPortal } from "@/components/B2BOwnerPortal";
 import { DishCard } from "@/components/DishCard";
 import { RestaurantCard } from "@/components/RestaurantCard";
 import { VenueMenuDrawer } from "@/components/VenueMenuDrawer";
@@ -214,6 +216,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     []
   );
 
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("diner");
   const [viewMode, setViewMode] = useState<ViewMode>("dishes");
   const [searchQuery, setSearchQuery] = useState("");
   const [activeCravingSlug, setActiveCravingSlug] = useState<string | null>(
@@ -254,10 +257,10 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // `/` keyboard shortcut to focus search bar
+  // `/` keyboard shortcut to focus search bar in Diner View
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "/") return;
+      if (e.key !== "/" || workspaceMode !== "diner") return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -273,11 +276,29 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [workspaceMode]);
 
   const restaurantMap = useMemo(
     () => new Map(db.restaurants.map((r) => [r.id, r])),
     [db.restaurants]
+  );
+
+  const activeWinBackByDishId = useMemo(() => {
+    const map = new Map<string, WinBackCampaign>();
+    for (const camp of db.winBackCampaigns) {
+      if (camp.status === "active" && !map.has(camp.menuItemId)) {
+        map.set(camp.menuItemId, camp);
+      }
+    }
+    return map;
+  }, [db.winBackCampaigns]);
+
+  const openAlertsCount = useMemo(
+    () =>
+      db.diagnosticAlerts.filter(
+        (a) => a.status !== "resolved" && a.severity !== "opportunity"
+      ).length,
+    [db.diagnosticAlerts]
   );
 
   const topDishByVenueMap = useMemo(() => {
@@ -818,6 +839,41 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
     setTimeout(() => setToastBanner(null), 5000);
   };
 
+  const handleDatabaseUpdated = useCallback(
+    (
+      updater: (prev: BottomUpDatabase) => BottomUpDatabase,
+      toastMessage?: string
+    ) => {
+      setDb((prev) => updater(prev));
+      if (toastMessage) {
+        setToastBanner(toastMessage);
+        setTimeout(() => setToastBanner(null), 4500);
+      }
+    },
+    []
+  );
+
+  const handlePreviewInDinerView = useCallback(
+    (restaurant: Restaurant, dish?: MenuItem) => {
+      setWorkspaceMode("diner");
+      if (dish) {
+        setInspectedVenueId(null);
+        setReturnVenueId(restaurant.id);
+        setAllowDishPickerInDrawer(false);
+        setInspectedDishState((prev) => ({
+          dishId: dish.id,
+          initialTab: "order",
+          openNonce: (prev?.openNonce ?? 0) + 1,
+        }));
+      } else {
+        setInspectedDishState(null);
+        setReturnVenueId(null);
+        setInspectedVenueId(restaurant.id);
+      }
+    },
+    []
+  );
+
   const handleClearOrderedItemsAndClose = (orderedIds: string[]) => {
     const idSet = new Set(orderedIds);
     writePersistedCart((prev) => ({
@@ -890,8 +946,14 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
   const isMelbourneHero = selectedCity === "Melbourne";
 
   return (
-    <div className="min-h-screen flex flex-col pb-16 sm:pb-0">
+    <div
+      className={`min-h-screen flex flex-col pb-16 sm:pb-0 ${
+        workspaceMode === "b2b" ? "bg-slate-950" : ""
+      }`}
+    >
       <Navbar
+        workspaceMode={workspaceMode}
+        onChangeWorkspaceMode={setWorkspaceMode}
         selectedCity={selectedCity}
         onSelectCity={setSelectedCity}
         onOpenQuickRate={handleOpenQuickRate}
@@ -901,6 +963,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
         onResetDemo={handleResetDemo}
         isResetting={isResetting}
         totalDishesCount={db.menuItems.length}
+        openAlertsCount={openAlertsCount}
       />
 
       {toastBanner && (
@@ -913,7 +976,15 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
         </div>
       )}
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8 space-y-6">
+      {workspaceMode === "b2b" ? (
+        <B2BOwnerPortal
+          db={db}
+          selectedCity={selectedCity}
+          onDatabaseUpdated={handleDatabaseUpdated}
+          onPreviewInDinerView={handlePreviewInDinerView}
+        />
+      ) : (
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8 space-y-6">
         {/* Editorial Hero & City-Aware "Daal Makhni Paradox" Callout */}
         <section className="relative overflow-hidden rounded-3xl border border-stone-200 bg-gradient-to-br from-stone-900 via-stone-900 to-amber-950 p-6 text-white shadow-sm sm:p-8">
           <div className="grid gap-6 lg:grid-cols-12 lg:items-center">
@@ -1404,6 +1475,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
                     recipeSummary={recipeSummaryBySlug.get(
                       item.canonicalDishSlug
                     )}
+                    activeWinBack={activeWinBackByDishId.get(item.id)}
                     cartQty={cartQtyMap.get(item.id) ?? 0}
                     onUpdateCartQty={handleUpdateCartQty}
                     onInspectDish={handleInspectDishFromGrid}
@@ -1522,10 +1594,11 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
               </div>
             </div>
           ))}
-      </main>
+        </main>
+      )}
 
       {/* Sticky Mobile Smart Cart Bar */}
-      {cartOptimization.totalItemsCount > 0 && (
+      {workspaceMode === "diner" && cartOptimization.totalItemsCount > 0 && (
         <div className="fixed bottom-0 inset-x-0 z-30 border-t border-stone-300 bg-stone-900 p-3 text-white shadow-xl sm:hidden">
           <button
             type="button"
@@ -1547,18 +1620,31 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
         </div>
       )}
 
-      {/* Editorial Footer */}
-      <footer className="mt-12 border-t border-stone-200 bg-white py-6">
-        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 text-xs text-stone-500 sm:flex-row sm:px-6 lg:px-8">
+      {/* Editorial / Executive Footer */}
+      <footer
+        className={`mt-12 border-t py-6 ${
+          workspaceMode === "b2b"
+            ? "border-slate-800 bg-slate-950 text-slate-400"
+            : "border-stone-200 bg-white text-stone-500"
+        }`}
+      >
+        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 text-xs sm:flex-row sm:px-6 lg:px-8">
           <p>
-            <strong className="font-editorial text-stone-800">BottomUp</strong>{" "}
-            — Dish Discovery, Smart Direct Ordering & Cook-at-Home Companion ·
-            Sydney & Melbourne · AUD $
+            <strong
+              className={`font-editorial ${
+                workspaceMode === "b2b" ? "text-white" : "text-stone-800"
+              }`}
+            >
+              BottomUp
+            </strong>{" "}
+            — Dish Discovery, Smart Direct Ordering, Cook-at-Home & Restaurant
+            Owner Suite · Sydney & Melbourne · AUD $
           </p>
           <p className="tabular-nums">
             {db.restaurants.length} Venues · {db.menuItems.length} Plates ·{" "}
-            {db.recipeVideos.length} Recipe Videos · {db.dishReviews.length}{" "}
-            Reviews
+            {db.recipeVideos.length} Recipe Videos ·{" "}
+            {db.winBackCampaigns.filter((c) => c.status === "active").length}{" "}
+            Win-Back Offers · {db.dishReviews.length} Reviews
           </p>
         </div>
       </footer>
@@ -1568,6 +1654,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
         restaurant={inspectedVenue}
         menuItems={db.menuItems}
         partnerListings={db.partnerListings}
+        winBackCampaigns={db.winBackCampaigns}
         cartQtyMap={cartQtyMap}
         onUpdateCartQty={handleUpdateCartQty}
         onClose={() => setInspectedVenueId(null)}
@@ -1588,6 +1675,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
         allReviews={db.dishReviews}
         allPartnerListings={db.partnerListings}
         allRecipeVideos={db.recipeVideos}
+        allWinBackCampaigns={db.winBackCampaigns}
         fulfillmentMode={persistedCart.fulfillmentMode}
         onChangeFulfillmentMode={(mode) =>
           writePersistedCart((prev) => ({ ...prev, fulfillmentMode: mode }))

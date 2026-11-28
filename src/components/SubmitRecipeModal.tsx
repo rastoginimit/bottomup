@@ -21,6 +21,16 @@ const DISH_CATEGORY_OPTIONS = [
   { slug: "garlic-cheese-naan", name: "Garlic Cheese Naan" },
   { slug: "paneer-tikka", name: "Paneer Tikka" },
   { slug: "char-kway-teow", name: "Char Kway Teow" },
+  { slug: "lamb-rogan-josh", name: "Lamb Rogan Josh" },
+  { slug: "lamb-seekh", name: "Lamb Seekh Skewers" },
+  { slug: "samosa-chaat", name: "Samosa Chaat" },
+  { slug: "okra-fries", name: "Crispy Okra Fries" },
+  { slug: "lamb-biryani", name: "Lamb Biryani" },
+  { slug: "kingfish-puri", name: "Kingfish Pani Puri" },
+  { slug: "corn-esquites", name: "Roasted Corn Esquites" },
+  { slug: "duck-fat-chips", name: "Duck Fat Chips" },
+  { slug: "shoestring-fries", name: "Rosemary Fries" },
+  { slug: "mango-lassi", name: "Mango Lassi" },
 ];
 
 export function SubmitRecipeModal({
@@ -30,7 +40,22 @@ export function SubmitRecipeModal({
   onRecipeCreated,
 }: SubmitRecipeModalProps) {
   const [videoUrl, setVideoUrl] = useState("");
-  const [canonicalDishSlug, setCanonicalDishSlug] = useState(defaultDishSlug);
+  const [slugState, setSlugState] = useState<{
+    defaultProp: string;
+    selected: string;
+  }>({
+    defaultProp: defaultDishSlug,
+    selected: defaultDishSlug,
+  });
+
+  const canonicalDishSlug =
+    slugState.defaultProp === defaultDishSlug
+      ? slugState.selected
+      : defaultDishSlug;
+
+  const setCanonicalDishSlug = (nextSlug: string) => {
+    setSlugState({ defaultProp: defaultDishSlug, selected: nextSlug });
+  };
   const [title, setTitle] = useState("");
   const [creatorName, setCreatorName] = useState("");
   const [creatorHandle, setCreatorHandle] = useState("");

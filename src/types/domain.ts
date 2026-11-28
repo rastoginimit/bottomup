@@ -85,6 +85,8 @@ export interface Restaurant {
   prepTimeMinutes: number;
   minimumDirectOrderAud: number;
   directDeliveryFlatFeeAud: number;
+  directOrderUrl?: string;
+  directPromoNote?: string;
   abn: string;
 }
 
@@ -111,6 +113,8 @@ export interface MenuItem {
   prepTimeMinutes: number;
   plateIllustration: PlateIllustration;
   imageUrl?: string;
+  recipeUpdatedAt?: string;
+  recipeUpdateChangelog?: string;
 }
 
 export interface DishReview {
@@ -328,11 +332,15 @@ export interface CreateRecipeVideoInput {
   steps: string[];
 }
 
+export type DiagnosticAlertStatus = "open" | "acknowledged" | "resolved";
+export type VoucherType = "percentage" | "fixed_aud";
+
 export interface DiagnosticAlert {
   id: string;
   restaurantId: string;
   menuItemId: string;
   severity: "critical" | "warning" | "opportunity";
+  status: DiagnosticAlertStatus;
   title: string;
   paradoxDelta: number;
   peerBenchmarkRating5km: number;
@@ -342,6 +350,8 @@ export interface DiagnosticAlert {
   recommendedFix: string;
   estimatedMonthlyRevenueAtRiskAud: number;
   resolved: boolean;
+  acknowledgedAt?: string;
+  resolvedAt?: string;
   createdAt: string;
 }
 
@@ -352,6 +362,8 @@ export interface WinBackCampaign {
   diagnosticAlertId?: string;
   title: string;
   chefNote: string;
+  voucherType: VoucherType;
+  voucherValue: number;
   discountPct: number;
   promoCode: string;
   targetCohortDescription: string;
@@ -359,6 +371,41 @@ export interface WinBackCampaign {
   redemptionsCount: number;
   status: "active" | "scheduled" | "completed";
   launchedAt: string;
+}
+
+export interface UpdateDiagnosticAlertInput {
+  alertId: string;
+  status: DiagnosticAlertStatus;
+}
+
+export interface UpdateDirectConfigInput {
+  restaurantId: string;
+  directOrderAvailable: boolean;
+  directDeliveryFlatFeeAud: number;
+  minimumDirectOrderAud: number;
+  directOrderUrl?: string;
+  directPromoNote?: string;
+}
+
+export interface UpdateDirectConfigResult {
+  updatedRestaurant: Restaurant;
+  partnerListings: PartnerListing[];
+}
+
+export interface LaunchWinBackInput {
+  restaurantId: string;
+  menuItemId: string;
+  title?: string;
+  recipeUpdateChangelog: string;
+  voucherType: VoucherType;
+  voucherValue: number;
+  promoCode: string;
+}
+
+export interface LaunchWinBackResult {
+  campaign: WinBackCampaign;
+  updatedMenuItem: MenuItem;
+  diagnosticAlerts: DiagnosticAlert[];
 }
 
 export interface DirectOrderLineItem {

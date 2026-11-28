@@ -197,9 +197,24 @@ export function scaleIngredientAmount(
 
   const ratio = targetServings / baseServings;
 
+  // Single-pass scaling: for compound count-by-weight patterns like "2 x 240g",
+  // scale ONLY the leading count ("4 x 240g"), while scaling standalone numbers
+  // and fractions ("600g + 40g", "1/2 tsp") normally.
   return amount.replace(
-    /(\d+\s*\/\s*\d+|\d+(?:\.\d+)?)/g,
-    (token) => {
+    /(\d+(?:\.\d+)?)\s*([x×])\s*(\d+(?:\.\d+)?[a-zA-Z]*)|(\d+\s*\/\s*\d+|\d+(?:\.\d+)?)/g,
+    (
+      _full,
+      countStr: string | undefined,
+      multSign: string | undefined,
+      unitWeight: string | undefined,
+      standaloneToken: string | undefined
+    ) => {
+      if (countStr !== undefined && multSign && unitWeight !== undefined) {
+        const scaledCount = formatScaledNumber(Number(countStr) * ratio);
+        return `${scaledCount} ${multSign} ${unitWeight}`;
+      }
+
+      const token = standaloneToken ?? "";
       if (token.includes("/")) {
         const [n, d] = token.split("/").map((s) => Number(s.trim()));
         if (d > 0) return formatScaledNumber((n / d) * ratio);

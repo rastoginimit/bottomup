@@ -37,8 +37,6 @@ interface RecipeVideoCardProps {
   onInspectBestLocalDish?: (item: MenuItem) => void;
 }
 
-const SERVING_PRESETS = [2, 4, 6] as const;
-
 export function RecipeVideoCard({
   recipe,
   referenceTakeawayPriceAud,
@@ -83,8 +81,12 @@ export function RecipeVideoCard({
     }
   };
 
+  const servingOptions = Array.from(
+    new Set([2, 4, 6, recipe.servings])
+  ).sort((a, b) => a - b);
+
   const handleUpvoteClick = async () => {
-    if (isUpvoting) return;
+    if (isUpvoting || hasUpvotedLocally) return;
     setIsUpvoting(true);
     try {
       const res = await fetch("/api/recipes/upvote", {
@@ -256,7 +258,7 @@ export function RecipeVideoCard({
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-bold text-stone-800">Serves:</span>
               <div className="inline-flex rounded-lg border border-stone-200 bg-stone-100 p-0.5 tabular-nums">
-                {SERVING_PRESETS.map((srv) => {
+                {servingOptions.map((srv) => {
                   const active = targetServings === srv;
                   return (
                     <button
@@ -354,17 +356,18 @@ export function RecipeVideoCard({
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
-              disabled={isUpvoting}
+              disabled={isUpvoting || hasUpvotedLocally}
               onClick={handleUpvoteClick}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold border transition-colors cursor-pointer tabular-nums ${
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold border transition-colors tabular-nums ${
                 hasUpvotedLocally
-                  ? "bg-amber-100 text-amber-950 border-amber-300"
-                  : "bg-[#FAF8F5] text-stone-800 border-stone-300 hover:bg-stone-100"
+                  ? "bg-amber-100 text-amber-950 border-amber-300 cursor-default"
+                  : "bg-[#FAF8F5] text-stone-800 border-stone-300 hover:bg-stone-100 cursor-pointer"
               }`}
             >
               <ChefHat className="h-3.5 w-3.5 text-orange-700" />
               <span>
-                🍳 Cooked This — Helpful ({recipe.likesCount.toLocaleString()})
+                {hasUpvotedLocally ? "✓ Cooked This" : "🍳 Cooked This"} —
+                Helpful ({recipe.likesCount.toLocaleString()})
               </span>
             </button>
 

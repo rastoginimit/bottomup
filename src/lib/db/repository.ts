@@ -21,11 +21,21 @@ import {
   CreateRecipeVideoInput,
   CreateReviewInput,
   CreateReviewResult,
+  DiagnosticAlert,
+  DiagnosticAlertStatus,
   DirectOrderRecord,
   DishReview,
+  LaunchWinBackInput,
+  LaunchWinBackResult,
   OrderChannel,
+  PartnerListing,
   RecipeFormatBadge,
   RecipeVideo,
+  Restaurant,
+  UpdateDiagnosticAlertInput,
+  UpdateDirectConfigInput,
+  UpdateDirectConfigResult,
+  WinBackCampaign,
 } from "@/types/domain";
 
 const VALID_ORDER_CHANNELS = new Set<OrderChannel>([
@@ -697,6 +707,378 @@ export async function upvoteRecipeVideo(
   }
 
   return updated;
+}
+
+export async function updateDiagnosticAlertStatus(
+  input: UpdateDiagnosticAlertInput
+): Promise<DiagnosticAlert> {
+  const validStatuses = new Set<DiagnosticAlertStatus>([
+    "open",
+    "acknowledged",
+    "resolved",
+  ]);
+  if (!validStatuses.has(input.status)) {
+    throw new Error("Invalid alert status.");
+  }
+
+  const db = await readLocalJsonDb();
+  const idx = db.diagnosticAlerts.findIndex((a) => a.id === input.alertId);
+  if (idx === -1) {
+    throw new Error("Diagnostic alert not found.");
+  }
+
+  const nowIso = new Date().toISOString();
+  const prev = db.diagnosticAlerts[idx];
+
+  const updated: DiagnosticAlert = {
+    ...prev,
+    status: input.status,
+    resolved: input.status === "resolved",
+    acknowledgedAt:
+      input.status === "acknowledged"
+        ? nowIso
+        : input.status === "open"
+        ? undefined
+        : prev.acknowledgedAt ?? nowIso,
+    resolvedAt: input.status === "resolved" ? nowIso : undefined,
+  };
+
+  const nextAlerts = [...db.diagnosticAlerts];
+  nextAlerts[idx] = updated;
+
+  await writeLocalJsonDb({
+    ...db,
+    diagnosticAlerts: nextAlerts,
+  });
+
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      try {
+        await supabase
+          .from("diagnostic_alerts")
+          .update({
+            status: updated.status,
+            resolved: updated.resolved,
+            acknowledged_at: updated.acknowledgedAt ?? null,
+            resolved_at: updated.resolvedAt ?? null,
+          })
+          .eq("id", updated.id);
+      } catch {
+        // Local persistence already succeeded
+      }
+    }
+  }
+
+  return updated;
+}
+
+export async function updateRestaurantDirectConfig(
+  input: UpdateDirectConfigInput
+): Promise<UpdateDirectConfigResult> {
+  const db = await readLocalJsonDb();
+  const rIdx = db.restaurants.findIndex((r) => r.id === input.restaurantId);
+  if (rIdx === -1) {
+    throw new Error("Restaurant not found.");
+  }
+
+  const existingVenue = db.restaurants[rIdx];
+  const flatFee = roundToCents(
+    Math.max(0, Math.min(19.9, Number(input.directDeliveryFlatFeeAud) ?? 3.9))
+  );
+  const minOrder = roundToCents(
+    Math.max(0, Math.min(120, Number(input.minimumDirectOrderAud) ?? 20))
+  );
+
+  const cleanUrl = input.directOrderUrl?.trim()
+    ? input.directOrderUrl.trim()
+    : `https://direct.bottomup.com.au/${existingVenue.slug}`;
+
+  const cleanPromo = input.directPromoNote?.trim()
+    ? input.directPromoNote.trim()
+    : `0% Menu Markup · $0 Pickup or $${flatFee.toFixed(
+        2
+      )} Flat Kitchen Courier`;
+
+  const updatedRestaurant: Restaurant = {
+    ...existingVenue,
+    directOrderAvailable: Boolean(input.directOrderAvailable),
+    directDeliveryFlatFeeAud: flatFee,
+    minimumDirectOrderAud: minOrder,
+    directOrderUrl: cleanUrl,
+    directPromoNote: cleanPromo,
+  };
+
+  // Synchronize BottomUp Direct entries in partnerListings for all dishes of this restaurant
+  const nonDirectOrOtherVenueListings = db.partnerListings.filter(
+    (pl) =>
+      !(
+        pl.restaurantId === updatedRestaurant.id &&
+        pl.platform === "BottomUp Direct"
+      )
+  );
+
+  const newVenueDirectListings: PartnerListing[] = [];
+  if (updatedRestaurant.directOrderAvailable) {
+    const venueDishes = db.menuItems.filter(
+      (m) => m.restaurantId === updatedRestaurant.id
+    );
+    for (const item of venueDishes) {
+      newVenueDirectListings.push({
+        id: `pl-${item.id}-direct`,
+        menuItemId: item.id,
+        restaurantId: updatedRestaurant.id,
+        platform: "BottomUp Direct",
+        listedPriceAud: item.basePriceAud,
+        serviceFeePct: 0,
+        deliveryFeeAud: updatedRestaurant.directDeliveryFlatFeeAud,
+        smallOrderFeeAud: 2.5,
+        minBasketAud: updatedRestaurant.minimumDirectOrderAud,
+        estimatedEtaMinutes: updatedRestaurant.prepTimeMinutes,
+        deepLinkUrl: `${cleanUrl}?item=${item.id}`,
+        promoNote: cleanPromo,
+      });
+    }
+  }
+
+  const nextRestaurants = [...db.restaurants];
+  nextRestaurants[rIdx] = updatedRestaurant;
+  const nextPartnerListings = [
+    ...newVenueDirectListings,
+    ...nonDirectOrOtherVenueListings,
+  ];
+
+  await writeLocalJsonDb({
+    ...db,
+    restaurants: nextRestaurants,
+    partnerListings: nextPartnerListings,
+  });
+
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      try {
+        await supabase
+          .from("restaurants")
+          .update({
+            direct_order_available: updatedRestaurant.directOrderAvailable,
+            direct_delivery_flat_fee_aud:
+              updatedRestaurant.directDeliveryFlatFeeAud,
+            minimum_direct_order_aud: updatedRestaurant.minimumDirectOrderAud,
+            direct_order_url: updatedRestaurant.directOrderUrl ?? null,
+            direct_promo_note: updatedRestaurant.directPromoNote ?? null,
+          })
+          .eq("id", updatedRestaurant.id);
+
+        if (updatedRestaurant.directOrderAvailable) {
+          await supabase.from("partner_listings").upsert(
+            newVenueDirectListings.map((pl) => ({
+              id: pl.id,
+              menu_item_id: pl.menuItemId,
+              restaurant_id: pl.restaurantId,
+              platform: pl.platform,
+              listed_price_aud: pl.listedPriceAud,
+              service_fee_pct: pl.serviceFeePct,
+              delivery_fee_aud: pl.deliveryFeeAud,
+              small_order_fee_aud: pl.smallOrderFeeAud,
+              min_basket_aud: pl.minBasketAud,
+              estimated_eta_minutes: pl.estimatedEtaMinutes,
+              deep_link_url: pl.deepLinkUrl,
+              promo_note: pl.promoNote ?? null,
+            }))
+          );
+        } else {
+          await supabase
+            .from("partner_listings")
+            .delete()
+            .eq("restaurant_id", updatedRestaurant.id)
+            .eq("platform", "BottomUp Direct");
+        }
+      } catch {
+        // Local persistence already succeeded
+      }
+    }
+  }
+
+  return {
+    updatedRestaurant,
+    partnerListings: nextPartnerListings,
+  };
+}
+
+export async function launchWinBackCampaign(
+  input: LaunchWinBackInput
+): Promise<LaunchWinBackResult> {
+  const db = await readLocalJsonDb();
+
+  const venue = db.restaurants.find((r) => r.id === input.restaurantId);
+  if (!venue) {
+    throw new Error("Restaurant not found.");
+  }
+
+  const itemIdx = db.menuItems.findIndex(
+    (m) => m.id === input.menuItemId && m.restaurantId === venue.id
+  );
+  if (itemIdx === -1) {
+    throw new Error("Menu item not found for this restaurant.");
+  }
+
+  const changelog = input.recipeUpdateChangelog.trim();
+  if (changelog.length < 10) {
+    throw new Error(
+      "Please enter a meaningful Chef Recipe Upgrade Changelog (10+ characters)."
+    );
+  }
+
+  const cleanPromoCode = input.promoCode
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, "");
+  if (cleanPromoCode.length < 3) {
+    throw new Error("Please enter a valid voucher code (3+ characters).");
+  }
+
+  const voucherType =
+    input.voucherType === "fixed_aud" ? "fixed_aud" : "percentage";
+
+  const rawVal = Number(input.voucherValue);
+  const voucherValue =
+    voucherType === "percentage"
+      ? Math.max(5, Math.min(50, Math.round(rawVal || 25)))
+      : roundToCents(Math.max(2, Math.min(30, rawVal || 8)));
+
+  const nowIso = new Date().toISOString();
+  const targetItem = db.menuItems[itemIdx];
+
+  const updatedMenuItem = {
+    ...targetItem,
+    recipeUpdatedAt: nowIso,
+    recipeUpdateChangelog: changelog,
+  };
+
+  // Count < 4★ reviews for this dish and scale to realistic diner cohort size
+  const lowRatedReviewsCount = db.dishReviews.filter(
+    (r) => r.menuItemId === targetItem.id && r.rating < 4
+  ).length;
+  const targetedReviewerCount = Math.max(14, lowRatedReviewsCount * 9 + 6);
+
+  // Resolve matching diagnostic alerts for this dish
+  let linkedAlertId: string | undefined;
+  const nextDiagnosticAlerts = db.diagnosticAlerts.map((alert) => {
+    if (
+      alert.restaurantId === venue.id &&
+      alert.menuItemId === targetItem.id &&
+      alert.severity !== "opportunity"
+    ) {
+      linkedAlertId = alert.id;
+      return {
+        ...alert,
+        status: "resolved" as const,
+        resolved: true,
+        acknowledgedAt: alert.acknowledgedAt ?? nowIso,
+        resolvedAt: nowIso,
+      };
+    }
+    return alert;
+  });
+
+  const offerBadge =
+    voucherType === "percentage"
+      ? `${voucherValue}% Off`
+      : `$${voucherValue.toFixed(2)} Off`;
+
+  const campaignTitle =
+    input.title?.trim() ||
+    `Chef Upgraded ${targetItem.name} — ${offerBadge} Re-Taste Invite`;
+
+  const equivalentDiscountPct =
+    voucherType === "percentage"
+      ? voucherValue
+      : Math.min(
+          50,
+          Math.max(
+            5,
+            Math.round((voucherValue / Math.max(1, targetItem.basePriceAud)) * 100)
+          )
+        );
+
+  const newCampaign: WinBackCampaign = {
+    id: `wb-${Date.now().toString(36)}-${Math.random()
+      .toString(36)
+      .slice(2, 5)}`,
+    restaurantId: venue.id,
+    menuItemId: targetItem.id,
+    diagnosticAlertId: linkedAlertId,
+    title: campaignTitle,
+    chefNote: changelog,
+    voucherType,
+    voucherValue,
+    discountPct: equivalentDiscountPct,
+    promoCode: cleanPromoCode,
+    targetCohortDescription: `${venue.suburb} & <= 5km ${venue.city} diners who rated ${targetItem.name} < 4★`,
+    targetedReviewerCount,
+    redemptionsCount: 0,
+    status: "active",
+    launchedAt: nowIso,
+  };
+
+  const nextMenuItems = [...db.menuItems];
+  nextMenuItems[itemIdx] = updatedMenuItem;
+
+  // Replace any older active win-back on the exact same dish with completed status so the newest offer shines
+  const priorCampaigns = db.winBackCampaigns.map((c) =>
+    c.menuItemId === targetItem.id && c.status === "active"
+      ? { ...c, status: "completed" as const }
+      : c
+  );
+
+  await writeLocalJsonDb({
+    ...db,
+    menuItems: nextMenuItems,
+    diagnosticAlerts: nextDiagnosticAlerts,
+    winBackCampaigns: [newCampaign, ...priorCampaigns],
+  });
+
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      try {
+        await supabase
+          .from("menu_items")
+          .update({
+            recipe_updated_at: updatedMenuItem.recipeUpdatedAt,
+            recipe_update_changelog: updatedMenuItem.recipeUpdateChangelog,
+          })
+          .eq("id", updatedMenuItem.id);
+
+        await supabase.from("win_back_campaigns").insert({
+          id: newCampaign.id,
+          restaurant_id: newCampaign.restaurantId,
+          menu_item_id: newCampaign.menuItemId,
+          diagnostic_alert_id: newCampaign.diagnosticAlertId ?? null,
+          title: newCampaign.title,
+          chef_note: newCampaign.chefNote,
+          voucher_type: newCampaign.voucherType,
+          voucher_value: newCampaign.voucherValue,
+          discount_pct: newCampaign.discountPct,
+          promo_code: newCampaign.promoCode,
+          target_cohort_description: newCampaign.targetCohortDescription,
+          targeted_reviewer_count: newCampaign.targetedReviewerCount,
+          redemptions_count: newCampaign.redemptionsCount,
+          status: newCampaign.status,
+          launched_at: newCampaign.launchedAt,
+        });
+      } catch {
+        // Local persistence already succeeded
+      }
+    }
+  }
+
+  return {
+    campaign: newCampaign,
+    updatedMenuItem,
+    diagnosticAlerts: nextDiagnosticAlerts,
+  };
 }
 
 export async function resetDemoState(): Promise<BottomUpDatabase> {

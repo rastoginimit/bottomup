@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS public.restaurants (
   prep_time_minutes INTEGER NOT NULL DEFAULT 25,
   minimum_direct_order_aud NUMERIC(6,2) NOT NULL DEFAULT 20.00,
   direct_delivery_flat_fee_aud NUMERIC(6,2) NOT NULL DEFAULT 3.90,
+  direct_order_url TEXT,
+  direct_promo_note TEXT,
   abn TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -63,6 +65,8 @@ CREATE TABLE IF NOT EXISTS public.menu_items (
   prep_time_minutes INTEGER NOT NULL DEFAULT 20,
   plate_illustration TEXT NOT NULL DEFAULT 'curry-bowl',
   image_url TEXT,
+  recipe_updated_at TIMESTAMPTZ,
+  recipe_update_changelog TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -163,6 +167,7 @@ CREATE TABLE IF NOT EXISTS public.diagnostic_alerts (
   restaurant_id TEXT NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
   menu_item_id TEXT NOT NULL REFERENCES public.menu_items(id) ON DELETE CASCADE,
   severity TEXT NOT NULL CHECK (severity IN ('critical', 'warning', 'opportunity')),
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'acknowledged', 'resolved')),
   title TEXT NOT NULL,
   paradox_delta NUMERIC(3,1) NOT NULL,
   peer_benchmark_rating_5km NUMERIC(2,1) NOT NULL,
@@ -172,6 +177,8 @@ CREATE TABLE IF NOT EXISTS public.diagnostic_alerts (
   recommended_fix TEXT NOT NULL,
   estimated_monthly_revenue_at_risk_aud NUMERIC(8,2) NOT NULL DEFAULT 0,
   resolved BOOLEAN NOT NULL DEFAULT FALSE,
+  acknowledged_at TIMESTAMPTZ,
+  resolved_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -182,7 +189,9 @@ CREATE TABLE IF NOT EXISTS public.win_back_campaigns (
   diagnostic_alert_id TEXT REFERENCES public.diagnostic_alerts(id) ON DELETE SET NULL,
   title TEXT NOT NULL,
   chef_note TEXT NOT NULL,
-  discount_pct SMALLINT NOT NULL CHECK (discount_pct BETWEEN 5 AND 50),
+  voucher_type TEXT NOT NULL DEFAULT 'percentage' CHECK (voucher_type IN ('percentage', 'fixed_aud')),
+  voucher_value NUMERIC(6,2) NOT NULL DEFAULT 20.00,
+  discount_pct SMALLINT NOT NULL DEFAULT 20 CHECK (discount_pct BETWEEN 0 AND 100),
   promo_code TEXT NOT NULL,
   target_cohort_description TEXT NOT NULL,
   targeted_reviewer_count INTEGER NOT NULL DEFAULT 0,
@@ -337,16 +346,21 @@ ALTER TABLE public.diagnostic_alerts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.win_back_campaigns ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "Public read restaurants" ON public.restaurants FOR SELECT USING (true);
+CREATE POLICY "Public update restaurants" ON public.restaurants FOR UPDATE USING (true);
 CREATE POLICY "Public read menu_items" ON public.menu_items FOR SELECT USING (true);
 CREATE POLICY "Public read dish_reviews" ON public.dish_reviews FOR SELECT USING (true);
 CREATE POLICY "Public insert dish_reviews" ON public.dish_reviews FOR INSERT WITH CHECK (true);
 CREATE POLICY "Public update menu_items_aggregates" ON public.menu_items FOR UPDATE USING (true);
 CREATE POLICY "Public read partner_listings" ON public.partner_listings FOR SELECT USING (true);
+CREATE POLICY "Public insert partner_listings" ON public.partner_listings FOR INSERT WITH CHECK (true);
+CREATE POLICY "Public update partner_listings" ON public.partner_listings FOR UPDATE USING (true);
+CREATE POLICY "Public delete partner_listings" ON public.partner_listings FOR DELETE USING (true);
 CREATE POLICY "Public read direct_orders" ON public.direct_orders FOR SELECT USING (true);
 CREATE POLICY "Public insert direct_orders" ON public.direct_orders FOR INSERT WITH CHECK (true);
 CREATE POLICY "Public read recipe_videos" ON public.recipe_videos FOR SELECT USING (true);
 CREATE POLICY "Public insert recipe_videos" ON public.recipe_videos FOR INSERT WITH CHECK (true);
 CREATE POLICY "Public update recipe_videos" ON public.recipe_videos FOR UPDATE USING (true);
 CREATE POLICY "Public read diagnostic_alerts" ON public.diagnostic_alerts FOR SELECT USING (true);
+CREATE POLICY "Public update diagnostic_alerts" ON public.diagnostic_alerts FOR UPDATE USING (true);
 CREATE POLICY "Public read win_back_campaigns" ON public.win_back_campaigns FOR SELECT USING (true);
 CREATE POLICY "Public insert win_back_campaigns" ON public.win_back_campaigns FOR INSERT WITH CHECK (true);
