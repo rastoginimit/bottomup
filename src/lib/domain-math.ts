@@ -1,14 +1,14 @@
 import {
   CONSTRUCTIVE_SENTIMENT_TAGS,
-  Dish5kmBenchmarkSummary,
-  DishPeerBenchmarkEntry,
-  DishReview,
-  LandedCostBreakdown,
-  MenuItem,
-  ParadoxMetrics,
-  PartnerListing,
+  type Dish5kmBenchmarkSummary,
+  type DishPeerBenchmarkEntry,
+  type DishReview,
+  type LandedCostBreakdown,
+  type MenuItem,
+  type ParadoxMetrics,
+  type PartnerListing,
   POSITIVE_SENTIMENT_TAGS,
-  Restaurant,
+  type Restaurant,
 } from "@/types/domain";
 
 export function roundToOneDecimal(value: number): number {

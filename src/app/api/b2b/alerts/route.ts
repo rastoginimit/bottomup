@@ -1,18 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
-import { updateDiagnosticAlertStatus } from "@/lib/db/repository";
+import { requireRestaurantOwnerSession } from "@/lib/auth";
 import {
-  authorizeB2BMutation,
+  getDiagnosticAlertById,
+  updateDiagnosticAlertStatus,
+} from "@/lib/db/repository";
+import {
   enforceRateLimit,
   readBoundedJson,
   safeErrorResponse,
   ValidationError,
+  verifySameOrigin,
 } from "@/lib/security";
 import { DiagnosticAlertStatus } from "@/types/domain";
 
 export async function PATCH(request: NextRequest) {
   try {
-    authorizeB2BMutation(request);
+    verifySameOrigin(request);
     enforceRateLimit(request, "b2b:alerts", 20, 60_000);
+    const owner = await requireRestaurantOwnerSession(undefined, request);
 
     const body = await readBoundedJson<{
       alertId?: string;
@@ -34,8 +39,17 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
+    const existingAlert = await getDiagnosticAlertById(body.alertId);
+    if (
+      !existingAlert ||
+      existingAlert.restaurantId !== owner.managedRestaurantId
+    ) {
+      throw new ValidationError("Diagnostic alert not found.", 404);
+    }
+
     const alert = await updateDiagnosticAlertStatus({
       alertId: body.alertId,
+      restaurantId: owner.managedRestaurantId ?? undefined,
       status: body.status,
     });
 

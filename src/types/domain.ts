@@ -2,6 +2,52 @@ export type AustralianCity = "Sydney" | "Melbourne";
 export type CityFilter = "All Australia" | AustralianCity;
 export type AustralianState = "NSW" | "VIC";
 
+export interface DinerCoords {
+  lat: number;
+  lng: number;
+  label: string;
+  source: "gps" | "preset";
+}
+
+export interface DinerLocationState {
+  mode: "all" | "city" | "nearby";
+  city: "All" | "Sydney" | "Melbourne";
+  coords: DinerCoords | null;
+  radiusKm: number;
+}
+
+export type UserRole = "diner" | "restaurant_owner";
+
+export interface PublicSessionUser {
+  id: string;
+  username: string;
+  email: string;
+  displayName: string;
+  handle: string;
+  avatarInitials: string;
+  role: UserRole;
+  homeCity: AustralianCity;
+  managedRestaurantId: string | null;
+  bio?: string;
+}
+
+export interface AppUser extends PublicSessionUser {
+  passwordHash: string;
+  isActive?: boolean;
+  createdAt: string;
+}
+
+export interface LoginInput {
+  identifier: string;
+  password: string;
+}
+
+export interface AuthSessionResponse {
+  ok: boolean;
+  authenticated: boolean;
+  user: PublicSessionUser | null;
+}
+
 export type DietaryTag =
   | "Vegetarian"
   | "Vegan"
@@ -80,11 +126,13 @@ export interface Restaurant {
   venueReviewCount: number;
   priceTier: 1 | 2 | 3 | 4;
   heroGradient: string;
+  heroImageUrl?: string;
   signatureStory: string;
   directOrderAvailable: boolean;
   prepTimeMinutes: number;
   minimumDirectOrderAud: number;
   directDeliveryFlatFeeAud: number;
+  directDeliveryRadiusKm: number;
   directOrderUrl?: string;
   directPromoNote?: string;
   abn: string;
@@ -110,6 +158,7 @@ export interface MenuItem {
   topSentimentTags: string[];
   constructiveTags: string[];
   isAvailable: boolean;
+  isFeatured?: boolean;
   prepTimeMinutes: number;
   plateIllustration: PlateIllustration;
   imageUrl?: string;
@@ -121,6 +170,7 @@ export interface DishReview {
   id: string;
   menuItemId: string;
   restaurantId: string;
+  reviewerUserId?: string | null;
   reviewerName: string;
   reviewerHandle: string;
   avatarInitials: string;
@@ -375,6 +425,7 @@ export interface WinBackCampaign {
 
 export interface UpdateDiagnosticAlertInput {
   alertId: string;
+  restaurantId?: string;
   status: DiagnosticAlertStatus;
 }
 
@@ -383,6 +434,7 @@ export interface UpdateDirectConfigInput {
   directOrderAvailable: boolean;
   directDeliveryFlatFeeAud: number;
   minimumDirectOrderAud: number;
+  directDeliveryRadiusKm?: number;
   directOrderUrl?: string;
   directPromoNote?: string;
 }
@@ -433,10 +485,13 @@ export interface CreateDirectOrderInput {
   customerName: string;
   fulfillmentMode: FulfillmentMode;
   items: CartItem[];
+  dinerLat?: number;
+  dinerLng?: number;
 }
 
 export interface BottomUpDatabase {
   schemaVersion: number;
+  appUsers: AppUser[];
   restaurants: Restaurant[];
   menuItems: MenuItem[];
   dishReviews: DishReview[];
@@ -445,12 +500,16 @@ export interface BottomUpDatabase {
   diagnosticAlerts: DiagnosticAlert[];
   winBackCampaigns: WinBackCampaign[];
   directOrders: DirectOrderRecord[];
+  sessionUser?: PublicSessionUser | null;
   lastUpdatedAt: string;
 }
 
 export interface CreateReviewInput {
   menuItemId: string;
-  reviewerName: string;
+  reviewerUserId?: string | null;
+  reviewerName?: string;
+  reviewerHandle?: string;
+  avatarInitials?: string;
   rating: number;
   tasteScore: number;
   portionScore: number;

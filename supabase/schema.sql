@@ -25,15 +25,37 @@ CREATE TABLE IF NOT EXISTS public.restaurants (
   venue_review_count INTEGER NOT NULL DEFAULT 0,
   price_tier SMALLINT NOT NULL CHECK (price_tier BETWEEN 1 AND 4),
   hero_gradient TEXT NOT NULL,
+  hero_image_url TEXT CHECK (hero_image_url IS NULL OR hero_image_url ~ '^https://' OR hero_image_url ~ '^/[^/]'),
   signature_story TEXT NOT NULL,
   direct_order_available BOOLEAN NOT NULL DEFAULT TRUE,
   prep_time_minutes INTEGER NOT NULL DEFAULT 25,
   minimum_direct_order_aud NUMERIC(6,2) NOT NULL DEFAULT 20.00 CHECK (minimum_direct_order_aud >= 0 AND minimum_direct_order_aud <= 120),
   direct_delivery_flat_fee_aud NUMERIC(6,2) NOT NULL DEFAULT 3.90 CHECK (direct_delivery_flat_fee_aud >= 0 AND direct_delivery_flat_fee_aud <= 19.90),
+  direct_delivery_radius_km NUMERIC(4,1) NOT NULL DEFAULT 10.0 CHECK (direct_delivery_radius_km >= 1 AND direct_delivery_radius_km <= 30),
   direct_order_url TEXT CHECK (direct_order_url IS NULL OR direct_order_url ~ '^https://'),
   direct_promo_note TEXT CHECK (direct_promo_note IS NULL OR char_length(direct_promo_note) <= 180),
   abn TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.app_users (
+  id TEXT PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE CHECK (username ~ '^[a-z0-9_]{3,40}$'),
+  email TEXT NOT NULL UNIQUE CHECK (char_length(email) BETWEEN 5 AND 160),
+  display_name TEXT NOT NULL CHECK (char_length(display_name) BETWEEN 1 AND 80),
+  handle TEXT NOT NULL UNIQUE CHECK (handle ~ '^@[a-z0-9_]{2,40}$'),
+  avatar_initials TEXT NOT NULL CHECK (char_length(avatar_initials) BETWEEN 1 AND 4),
+  password_hash TEXT NOT NULL CHECK (password_hash ~ '^scrypt:[0-9]+:[0-9]+:[0-9]+:[0-9a-f]+:[0-9a-f]+$'),
+  role TEXT NOT NULL CHECK (role IN ('diner', 'restaurant_owner')),
+  home_city TEXT NOT NULL DEFAULT 'Sydney' CHECK (home_city IN ('Sydney', 'Melbourne')),
+  managed_restaurant_id TEXT REFERENCES public.restaurants(id) ON DELETE RESTRICT,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  bio TEXT CHECK (bio IS NULL OR char_length(bio) <= 280),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT app_users_role_restaurant_check CHECK (
+    (role = 'diner' AND managed_restaurant_id IS NULL)
+    OR (role = 'restaurant_owner' AND managed_restaurant_id IS NOT NULL)
+  )
 );
 
 CREATE TABLE IF NOT EXISTS public.menu_items (
@@ -62,6 +84,7 @@ CREATE TABLE IF NOT EXISTS public.menu_items (
   top_sentiment_tags TEXT[] NOT NULL DEFAULT '{}',
   constructive_tags TEXT[] NOT NULL DEFAULT '{}',
   is_available BOOLEAN NOT NULL DEFAULT TRUE,
+  is_featured BOOLEAN NOT NULL DEFAULT FALSE,
   prep_time_minutes INTEGER NOT NULL DEFAULT 20,
   plate_illustration TEXT NOT NULL DEFAULT 'curry-bowl',
   image_url TEXT CHECK (image_url IS NULL OR image_url ~ '^https://' OR image_url ~ '^/[^/]'),
@@ -74,6 +97,7 @@ CREATE TABLE IF NOT EXISTS public.dish_reviews (
   id TEXT PRIMARY KEY DEFAULT ('rev_' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 12)),
   menu_item_id TEXT NOT NULL REFERENCES public.menu_items(id) ON DELETE CASCADE,
   restaurant_id TEXT NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  reviewer_user_id TEXT REFERENCES public.app_users(id) ON DELETE SET NULL,
   reviewer_name TEXT NOT NULL CHECK (char_length(reviewer_name) BETWEEN 1 AND 80),
   reviewer_handle TEXT NOT NULL CHECK (char_length(reviewer_handle) BETWEEN 2 AND 60),
   avatar_initials TEXT NOT NULL CHECK (char_length(avatar_initials) BETWEEN 1 AND 4),
@@ -205,10 +229,13 @@ CREATE TABLE IF NOT EXISTS public.win_back_campaigns (
 -- ----------------------------------------------------------------------------
 
 CREATE INDEX IF NOT EXISTS idx_restaurants_city ON public.restaurants(city);
+CREATE INDEX IF NOT EXISTS idx_app_users_role ON public.app_users(role);
+CREATE INDEX IF NOT EXISTS idx_app_users_managed_restaurant ON public.app_users(managed_restaurant_id) WHERE managed_restaurant_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_menu_items_canonical_slug ON public.menu_items(canonical_dish_slug);
 CREATE INDEX IF NOT EXISTS idx_menu_items_restaurant_id ON public.menu_items(restaurant_id);
 CREATE INDEX IF NOT EXISTS idx_menu_items_dish_rating ON public.menu_items(dish_rating DESC);
 CREATE INDEX IF NOT EXISTS idx_dish_reviews_menu_item_id ON public.dish_reviews(menu_item_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_dish_reviews_reviewer_user_id ON public.dish_reviews(reviewer_user_id) WHERE reviewer_user_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_partner_listings_menu_item ON public.partner_listings(menu_item_id);
 CREATE INDEX IF NOT EXISTS idx_recipe_videos_canonical_slug ON public.recipe_videos(canonical_dish_slug);
 
@@ -341,6 +368,10 @@ EXECUTE FUNCTION public.recalculate_menu_item_aggregates();
 -- ----------------------------------------------------------------------------
 
 ALTER TABLE public.restaurants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_users FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.app_users FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE public.app_users TO service_role;
 ALTER TABLE public.menu_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.dish_reviews ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.partner_listings ENABLE ROW LEVEL SECURITY;
@@ -349,7 +380,7 @@ ALTER TABLE public.recipe_videos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.diagnostic_alerts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.win_back_campaigns ENABLE ROW LEVEL SECURITY;
 
--- Public read access for discovery catalog & verified chef upgrades
+-- Public read access strictly for public discovery catalog
 CREATE POLICY "Public read restaurants"
   ON public.restaurants FOR SELECT USING (true);
 
@@ -365,73 +396,61 @@ CREATE POLICY "Public read partner_listings"
 CREATE POLICY "Public read approved recipe_videos"
   ON public.recipe_videos FOR SELECT USING (status = 'approved');
 
-CREATE POLICY "Public read diagnostic_alerts"
-  ON public.diagnostic_alerts FOR SELECT USING (true);
+-- All writes and private B2B reads restricted strictly to server-verified service_role
+CREATE POLICY "Service role manage app_users"
+  ON public.app_users FOR ALL
+  TO service_role
+  USING (auth.role() = 'service_role')
+  WITH CHECK (auth.role() = 'service_role');
 
-CREATE POLICY "Public read win_back_campaigns"
-  ON public.win_back_campaigns FOR SELECT USING (true);
-
--- Bounded public diner submissions (subject to table CHECK constraints & server rate limits)
-CREATE POLICY "Bounded insert dish_reviews"
-  ON public.dish_reviews FOR INSERT
-  WITH CHECK (
-    rating BETWEEN 1 AND 5
-    AND taste_score BETWEEN 1 AND 5
-    AND portion_score BETWEEN 1 AND 5
-    AND value_score BETWEEN 1 AND 5
-    AND spice_accuracy_score BETWEEN 1 AND 5
-    AND char_length(comment) BETWEEN 6 AND 1500
-    AND char_length(reviewer_name) BETWEEN 1 AND 80
-    AND helpful_count <= 1
-  );
-
-CREATE POLICY "Bounded insert direct_orders"
-  ON public.direct_orders FOR INSERT
-  WITH CHECK (
-    subtotal_aud > 0
-    AND total_aud >= subtotal_aud
-    AND char_length(customer_name) BETWEEN 1 AND 80
-  );
-
-CREATE POLICY "Bounded insert recipe_videos"
-  ON public.recipe_videos FOR INSERT
-  WITH CHECK (
-    video_url ~ '^https://'
-    AND char_length(title) BETWEEN 5 AND 160
-    AND likes_count <= 1
-  );
-
--- Privileged mutations restricted strictly to server-verified service_role
 CREATE POLICY "Service role manage restaurants"
   ON public.restaurants FOR UPDATE
+  TO service_role
   USING (auth.role() = 'service_role')
   WITH CHECK (auth.role() = 'service_role');
 
 CREATE POLICY "Service role manage menu_items"
   ON public.menu_items FOR UPDATE
+  TO service_role
   USING (auth.role() = 'service_role')
+  WITH CHECK (auth.role() = 'service_role');
+
+CREATE POLICY "Service role insert dish_reviews"
+  ON public.dish_reviews FOR INSERT
+  TO service_role
   WITH CHECK (auth.role() = 'service_role');
 
 CREATE POLICY "Service role manage partner_listings"
   ON public.partner_listings FOR ALL
+  TO service_role
   USING (auth.role() = 'service_role')
   WITH CHECK (auth.role() = 'service_role');
 
-CREATE POLICY "Service role read direct_orders"
-  ON public.direct_orders FOR SELECT
-  USING (auth.role() = 'service_role');
+CREATE POLICY "Service role manage direct_orders"
+  ON public.direct_orders FOR ALL
+  TO service_role
+  USING (auth.role() = 'service_role')
+  WITH CHECK (auth.role() = 'service_role');
+
+CREATE POLICY "Service role insert recipe_videos"
+  ON public.recipe_videos FOR INSERT
+  TO service_role
+  WITH CHECK (auth.role() = 'service_role');
 
 CREATE POLICY "Service role update recipe_videos"
   ON public.recipe_videos FOR UPDATE
+  TO service_role
   USING (auth.role() = 'service_role')
   WITH CHECK (auth.role() = 'service_role');
 
-CREATE POLICY "Service role update diagnostic_alerts"
-  ON public.diagnostic_alerts FOR UPDATE
+CREATE POLICY "Service role manage diagnostic_alerts"
+  ON public.diagnostic_alerts FOR ALL
+  TO service_role
   USING (auth.role() = 'service_role')
   WITH CHECK (auth.role() = 'service_role');
 
 CREATE POLICY "Service role manage win_back_campaigns"
   ON public.win_back_campaigns FOR ALL
+  TO service_role
   USING (auth.role() = 'service_role')
   WITH CHECK (auth.role() = 'service_role');

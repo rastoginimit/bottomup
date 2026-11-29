@@ -1,5 +1,6 @@
 import { recalculateMenuItemAggregates, roundToCents } from "@/lib/domain-math";
 import {
+  AppUser,
   BottomUpDatabase,
   DiagnosticAlert,
   DirectOrderRecord,
@@ -53,7 +54,7 @@ const ORDER_CHANNELS: OrderChannel[] = [
   "Menulog",
 ];
 
-const RESTAURANTS: Restaurant[] = [
+export const SEED_RESTAURANTS: Restaurant[] = [
   // ======================== SYDNEY <= 5 KM CLUSTER ========================
   {
     id: "rest-crown-spice",
@@ -71,12 +72,15 @@ const RESTAURANTS: Restaurant[] = [
     venueReviewCount: 842,
     priceTier: 3,
     heroGradient: "from-amber-900 via-stone-900 to-rose-950",
+    heroImageUrl:
+      "https://images.unsplash.com/photo-1766589152458-2b8ffdaae7f9?auto=format&fit=crop&w=900&q=80",
     signatureStory:
       "Bustling Surry Hills dining room famed across Sydney for its velvety Old Delhi Butter Chicken — though regulars warn the rushed Daal Makhni doesn't get the same overnight charcoal treatment.",
     directOrderAvailable: true,
     prepTimeMinutes: 25,
     minimumDirectOrderAud: 25,
     directDeliveryFlatFeeAud: 3.9,
+    directDeliveryRadiusKm: 8,
     directOrderUrl: "https://direct.bottomup.com.au/crown-st-spice-room",
     directPromoNote: "0% Commission Direct · Complimentary Mint Chutney over $40",
     abn: "51 824 753 190",
@@ -97,12 +101,15 @@ const RESTAURANTS: Restaurant[] = [
     venueReviewCount: 318,
     priceTier: 1,
     heroGradient: "from-orange-900 via-amber-950 to-stone-900",
+    heroImageUrl:
+      "https://images.unsplash.com/photo-1718942900361-d01a1ee8d077?auto=format&fit=crop&w=900&q=80",
     signatureStory:
       "Unassuming 22-seat student-strip canteen with laminated menus and zero decor budget — home to a legendary 24-hour iron-pot Charcoal Daal Makhni that outperforms hatted Sydney venues.",
     directOrderAvailable: true,
     prepTimeMinutes: 20,
     minimumDirectOrderAud: 18,
     directDeliveryFlatFeeAud: 2.9,
+    directDeliveryRadiusKm: 10,
     directOrderUrl: "https://direct.bottomup.com.au/glebe-point-dhaba",
     directPromoNote: "0% Markup Direct · Free Roasted Papadums on Direct Orders $30+",
     abn: "64 291 884 012",
@@ -123,12 +130,15 @@ const RESTAURANTS: Restaurant[] = [
     venueReviewCount: 625,
     priceTier: 4,
     heroGradient: "from-stone-900 via-rose-950 to-amber-950",
+    heroImageUrl:
+      "https://images.unsplash.com/photo-1650490534612-d9ba46776916?auto=format&fit=crop&w=900&q=80",
     signatureStory:
       "Moody Darlinghurst date-night institution celebrated for Kashmiri lamb and crispy okra fries, though synthetic truffle oil divides diners on its $28 Truffle Daal Makhni.",
     directOrderAvailable: false,
     prepTimeMinutes: 30,
     minimumDirectOrderAud: 30,
     directDeliveryFlatFeeAud: 4.5,
+    directDeliveryRadiusKm: 8,
     abn: "79 440 129 663",
   },
   {
@@ -147,12 +157,15 @@ const RESTAURANTS: Restaurant[] = [
     venueReviewCount: 512,
     priceTier: 2,
     heroGradient: "from-red-950 via-amber-900 to-stone-900",
+    heroImageUrl:
+      "https://images.unsplash.com/photo-1792582427557-14fa39dbe877?auto=format&fit=crop&w=900&q=80",
     signatureStory:
       "Late-night Newtown staple firing clay-oven naans and smoky paneer tikka to order, paired with a deeply comforting ginger-forward Punjabi Daal Makhni.",
     directOrderAvailable: true,
     prepTimeMinutes: 22,
     minimumDirectOrderAud: 20,
     directDeliveryFlatFeeAud: 3.5,
+    directDeliveryRadiusKm: 10,
     abn: "33 901 447 218",
   },
   {
@@ -171,12 +184,15 @@ const RESTAURANTS: Restaurant[] = [
     venueReviewCount: 409,
     priceTier: 2,
     heroGradient: "from-emerald-950 via-stone-900 to-amber-950",
+    heroImageUrl:
+      "https://images.unsplash.com/photo-1772381617906-507db21eba68?auto=format&fit=crop&w=900&q=80",
     signatureStory:
       "Rowdy Redfern warehouse kitchen led by an ex-Kuching hawker chef turning out extraordinary Sarawak King Prawn Laksa and crisp Chicken Parmis alongside hit-and-miss birria tacos.",
     directOrderAvailable: true,
     prepTimeMinutes: 20,
     minimumDirectOrderAud: 20,
     directDeliveryFlatFeeAud: 3.5,
+    directDeliveryRadiusKm: 9,
     abn: "42 618 302 995",
   },
   {
@@ -195,12 +211,15 @@ const RESTAURANTS: Restaurant[] = [
     venueReviewCount: 730,
     priceTier: 3,
     heroGradient: "from-stone-800 via-amber-950 to-stone-950",
+    heroImageUrl:
+      "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=900&q=80",
     signatureStory:
       "Sunlit sandstone Surry Hills corner pub revered for its free-range Chicken Parmigiana and beef cheek Birria Tacos — just skip the mild, Westernised lunchtime Curry Laksa.",
     directOrderAvailable: true,
     prepTimeMinutes: 25,
     minimumDirectOrderAud: 24,
     directDeliveryFlatFeeAud: 3.9,
+    directDeliveryRadiusKm: 8,
     abn: "88 510 339 741",
   },
 
@@ -221,12 +240,15 @@ const RESTAURANTS: Restaurant[] = [
     venueReviewCount: 294,
     priceTier: 1,
     heroGradient: "from-amber-950 via-orange-950 to-stone-900",
+    heroImageUrl:
+      "https://images.unsplash.com/photo-1787038728119-a1a7177d49af?auto=format&fit=crop&w=900&q=80",
     signatureStory:
       "Tightly packed Fitzroy storefront where acoustic levels cost it venue stars, yet its 24-hour red-gum & ironbark smoked Daal Makhni is worshipped by Melbourne chefs.",
     directOrderAvailable: true,
     prepTimeMinutes: 20,
     minimumDirectOrderAud: 18,
     directDeliveryFlatFeeAud: 3.2,
+    directDeliveryRadiusKm: 10,
     abn: "19 773 204 881",
   },
   {
@@ -245,12 +267,15 @@ const RESTAURANTS: Restaurant[] = [
     venueReviewCount: 915,
     priceTier: 4,
     heroGradient: "from-stone-900 via-amber-950 to-zinc-900",
+    heroImageUrl:
+      "https://images.unsplash.com/photo-1766832255363-c9f060ade8b0?auto=format&fit=crop&w=900&q=80",
     signatureStory:
       "Plush bluestone basement on Flinders Lane winning critical acclaim for Cultured Butter Chicken and Kingfish Pani Puri, while its thin, under-simmered House Daal Makhni frustrates purists.",
     directOrderAvailable: false,
     prepTimeMinutes: 28,
     minimumDirectOrderAud: 30,
     directDeliveryFlatFeeAud: 4.5,
+    directDeliveryRadiusKm: 8,
     abn: "91 602 418 552",
   },
   {
@@ -269,12 +294,15 @@ const RESTAURANTS: Restaurant[] = [
     venueReviewCount: 446,
     priceTier: 2,
     heroGradient: "from-rose-950 via-stone-900 to-amber-950",
+    heroImageUrl:
+      "https://images.unsplash.com/photo-1771574205963-0c1d84ac7354?auto=format&fit=crop&w=900&q=80",
     signatureStory:
       "Warm family-run Carlton dining room steps from Melbourne Uni serving dependable Slow-Simmered Daal Makhni and punchy Mustard Oil Paneer Tikka.",
     directOrderAvailable: true,
     prepTimeMinutes: 24,
     minimumDirectOrderAud: 20,
     directDeliveryFlatFeeAud: 3.5,
+    directDeliveryRadiusKm: 10,
     abn: "27 485 910 334",
   },
   {
@@ -293,12 +321,15 @@ const RESTAURANTS: Restaurant[] = [
     venueReviewCount: 382,
     priceTier: 2,
     heroGradient: "from-orange-950 via-red-950 to-stone-900",
+    heroImageUrl:
+      "https://images.unsplash.com/photo-1780520824144-e7a436b6c0b3?auto=format&fit=crop&w=900&q=80",
     signatureStory:
       "Neon-lit South Yarra split kitchen pairing blistering Jalisco Beef Birria Tacos and Penang Prawn Laksa under one roof — just avoid the oily Char Kway Teow.",
     directOrderAvailable: true,
     prepTimeMinutes: 18,
     minimumDirectOrderAud: 18,
     directDeliveryFlatFeeAud: 3.5,
+    directDeliveryRadiusKm: 9,
     abn: "58 312 790 446",
   },
   {
@@ -317,15 +348,130 @@ const RESTAURANTS: Restaurant[] = [
     venueReviewCount: 764,
     priceTier: 2,
     heroGradient: "from-emerald-950 via-zinc-900 to-stone-900",
+    heroImageUrl:
+      "https://images.unsplash.com/photo-1558210598-89ba75b1724e?auto=format&fit=crop&w=900&q=80",
     signatureStory:
       "Heritage Richmond footy-crowd institution plating arguably Melbourne's crispest Free-Range Chicken Parmigiana — though its token Pub Curry Laksa Bowl falls flat.",
     directOrderAvailable: true,
     prepTimeMinutes: 24,
     minimumDirectOrderAud: 22,
     directDeliveryFlatFeeAud: 3.9,
+    directDeliveryRadiusKm: 10,
     abn: "73 849 120 607",
   },
 ];
+
+const RESTAURANTS = SEED_RESTAURANTS;
+
+export const SEED_DISH_IMAGE_URLS: Record<string, string> = {
+  "item-crown-daal":
+    "https://images.unsplash.com/photo-1788603092417-a01e665e0ab2?auto=format&fit=crop&w=900&q=80",
+  "item-crown-butter-chicken":
+    "https://images.unsplash.com/photo-1603894584373-5ac82b2ae398?auto=format&fit=crop&w=900&q=80",
+  "item-crown-naan":
+    "https://images.unsplash.com/photo-1756821752957-00bfcadc3748?auto=format&fit=crop&w=900&q=80",
+  "item-crown-paneer":
+    "https://images.unsplash.com/photo-1666001120694-3ebe8fd207be?auto=format&fit=crop&w=900&q=80",
+  "item-crown-seekh":
+    "https://images.unsplash.com/photo-1603360946369-dc9bb6258143?auto=format&fit=crop&w=900&q=80",
+  "item-glebe-daal":
+    "https://images.unsplash.com/photo-1789983665266-f1a6ea13b311?auto=format&fit=crop&w=900&q=80",
+  "item-glebe-naan":
+    "https://images.unsplash.com/photo-1794336515860-c3584f85ded7?auto=format&fit=crop&w=900&q=80",
+  "item-glebe-butter-chicken":
+    "https://images.unsplash.com/photo-1705174427925-744646e72117?auto=format&fit=crop&w=900&q=80",
+  "item-glebe-chaat":
+    "https://images.unsplash.com/photo-1788602563638-840d0d1d3ad2?auto=format&fit=crop&w=900&q=80",
+  "item-glebe-lassi":
+    "https://images.unsplash.com/photo-1623065422902-30a2d299bbe4?auto=format&fit=crop&w=900&q=80",
+  "item-oxford-daal":
+    "https://images.unsplash.com/photo-1626500154744-e4b394ffea16?auto=format&fit=crop&w=900&q=80",
+  "item-oxford-lamb":
+    "https://images.unsplash.com/photo-1545247181-516773cae754?auto=format&fit=crop&w=900&q=80",
+  "item-oxford-butter-chicken":
+    "https://images.unsplash.com/photo-1772730064951-89b427965dbc?auto=format&fit=crop&w=900&q=80",
+  "item-oxford-okra":
+    "https://images.unsplash.com/photo-1788621138183-dda1ef14b032?auto=format&fit=crop&w=900&q=80",
+  "item-oxford-naan":
+    "https://images.unsplash.com/photo-1697155406014-04dc649b0953?auto=format&fit=crop&w=900&q=80",
+  "item-king-daal":
+    "https://images.unsplash.com/photo-1697155406121-85aac6236000?auto=format&fit=crop&w=900&q=80",
+  "item-king-paneer":
+    "https://images.unsplash.com/photo-1793093399980-78c115de8377?auto=format&fit=crop&w=900&q=80",
+  "item-king-butter-chicken":
+    "https://images.unsplash.com/photo-1772730064970-a7b2735c93b9?auto=format&fit=crop&w=900&q=80",
+  "item-king-naan":
+    "https://images.unsplash.com/photo-1690915475862-336b65f571a3?auto=format&fit=crop&w=900&q=80",
+  "item-king-biryani":
+    "https://images.unsplash.com/photo-1631515243349-e0cb75fb8d3a?auto=format&fit=crop&w=900&q=80",
+  "item-redfern-laksa":
+    "https://images.unsplash.com/photo-1768703321790-e09a80a46f2c?auto=format&fit=crop&w=900&q=80",
+  "item-redfern-parmi":
+    "https://upload.wikimedia.org/wikipedia/commons/thumb/f/f8/Chicken_Parmigiana%2C_Bar_Apothecary%2C_2026_%2801%29.jpg/960px-Chicken_Parmigiana%2C_Bar_Apothecary%2C_2026_%2801%29.jpg",
+  "item-redfern-birria":
+    "https://images.unsplash.com/photo-1768967145720-1eae9fe6ecb7?auto=format&fit=crop&w=900&q=80",
+  "item-redfern-ckt":
+    "https://images.unsplash.com/photo-1632660373393-c83bf5413d16?auto=format&fit=crop&w=900&q=80",
+  "item-albion-parmi":
+    "https://images.unsplash.com/photo-1632778149955-e80f8ceca2e8?auto=format&fit=crop&w=900&q=80",
+  "item-albion-birria":
+    "https://images.unsplash.com/photo-1585803518902-58a3ef005b51?auto=format&fit=crop&w=900&q=80",
+  "item-albion-laksa":
+    "https://images.unsplash.com/photo-1775986501486-380ea9539e07?auto=format&fit=crop&w=900&q=80",
+  "item-albion-fries":
+    "https://images.unsplash.com/photo-1630384060421-cb20d0e0649d?auto=format&fit=crop&w=900&q=80",
+  "item-brunswick-daal":
+    "https://images.unsplash.com/photo-1789983665266-f1a6ea13b311?auto=format&fit=crop&w=900&q=80",
+  "item-brunswick-paneer":
+    "https://images.unsplash.com/photo-1666001120694-3ebe8fd207be?auto=format&fit=crop&w=900&q=80",
+  "item-brunswick-naan":
+    "https://images.unsplash.com/photo-1794336515860-c3584f85ded7?auto=format&fit=crop&w=900&q=80",
+  "item-brunswick-butter-chicken":
+    "https://images.unsplash.com/photo-1772730064970-a7b2735c93b9?auto=format&fit=crop&w=900&q=80",
+  "item-flinders-daal":
+    "https://images.unsplash.com/photo-1788603092417-a01e665e0ab2?auto=format&fit=crop&w=900&q=80",
+  "item-flinders-butter-chicken":
+    "https://images.unsplash.com/photo-1603894584373-5ac82b2ae398?auto=format&fit=crop&w=900&q=80",
+  "item-flinders-naan":
+    "https://images.unsplash.com/photo-1756821752957-00bfcadc3748?auto=format&fit=crop&w=900&q=80",
+  "item-flinders-puri":
+    "https://images.unsplash.com/photo-1586357507341-3fbe59f2a5d9?auto=format&fit=crop&w=900&q=80",
+  "item-lygon-daal":
+    "https://images.unsplash.com/photo-1697155406121-85aac6236000?auto=format&fit=crop&w=900&q=80",
+  "item-lygon-butter-chicken":
+    "https://images.unsplash.com/photo-1772730064951-89b427965dbc?auto=format&fit=crop&w=900&q=80",
+  "item-lygon-naan":
+    "https://images.unsplash.com/photo-1690915475862-336b65f571a3?auto=format&fit=crop&w=900&q=80",
+  "item-lygon-paneer":
+    "https://images.unsplash.com/photo-1567188040759-fb8a883dc6d8?auto=format&fit=crop&w=900&q=80",
+  "item-chapel-birria":
+    "https://images.unsplash.com/photo-1622268350703-5e3d3101b46f?auto=format&fit=crop&w=900&q=80",
+  "item-chapel-laksa":
+    "https://images.unsplash.com/photo-1632057153803-dece2e78310f?auto=format&fit=crop&w=900&q=80",
+  "item-chapel-ckt":
+    "https://images.unsplash.com/photo-1606143704995-52426a8a32c6?auto=format&fit=crop&w=900&q=80",
+  "item-chapel-corn":
+    "https://images.unsplash.com/photo-1768716574889-e9af8e7f7ae8?auto=format&fit=crop&w=900&q=80",
+  "item-swan-parmi":
+    "https://images.unsplash.com/photo-1792522819893-94b4ee433414?auto=format&fit=crop&w=900&q=80",
+  "item-swan-laksa":
+    "https://images.unsplash.com/photo-1632057153728-9ee20b615f8d?auto=format&fit=crop&w=900&q=80",
+  "item-swan-birria":
+    "https://images.unsplash.com/photo-1606350383072-4b031d6bd834?auto=format&fit=crop&w=900&q=80",
+  "item-swan-chips":
+    "https://images.unsplash.com/photo-1686150777785-8ba8c775211f?auto=format&fit=crop&w=900&q=80",
+};
+
+export const SEED_FEATURED_DISH_IDS = new Set<string>([
+  "item-glebe-daal",
+  "item-crown-butter-chicken",
+  "item-redfern-laksa",
+  "item-oxford-lamb",
+  "item-brunswick-daal",
+  "item-flinders-butter-chicken",
+  "item-chapel-birria",
+  "item-swan-parmi",
+]);
 
 interface SeedMenuItemSpec extends Omit<
   MenuItem,
@@ -2438,7 +2584,88 @@ const SEED_DIRECT_ORDERS: DirectOrderRecord[] = [
   },
 ];
 
-export function createSeedDatabase(): BottomUpDatabase {
+export const SEED_APP_USERS: AppUser[] = [
+  {
+    id: "dummy_diner_1",
+    username: "dummy_diner_1",
+    email: "maya.lin@bottomup.com.au",
+    displayName: "Maya Lin",
+    handle: "@maya_melb",
+    avatarInitials: "ML",
+    passwordHash:
+      "scrypt:16384:8:1:3b989e78b16b03254ea018302896b155:f74a15c52530b009bedff1b1c14b9e5940996ab1db381a8e1c77bf0e6dab9194de044828dbc52d55b23bdc23c29e426694e27678b31e08d5becd0ca5fd90358d",
+    role: "diner",
+    homeCity: "Melbourne",
+    managedRestaurantId: null,
+    bio: "Carlton & CBD spice hunter tracking Melbourne's best slow-cooked bowls.",
+    createdAt: "2026-11-01T00:00:00.000Z",
+  },
+  {
+    id: "dummy_diner_2",
+    username: "dummy_diner_2",
+    email: "liam.patel@bottomup.com.au",
+    displayName: "Liam Patel",
+    handle: "@liam_syd",
+    avatarInitials: "LP",
+    passwordHash:
+      "scrypt:16384:8:1:d319b5d1782e04aba5622f943d45e675:b68ccdfd518be8dc62c3491e2af55e92b19d7e3f424efcad607c2b1af16691e83de6db4966f2c2557006a9d16178bae0bc7a52db551c63e9405c9acfff4748fc",
+    role: "diner",
+    homeCity: "Sydney",
+    managedRestaurantId: null,
+    bio: "Inner-Sydney regular comparing Surry Hills, Glebe & Newtown plates.",
+    createdAt: "2026-11-01T00:05:00.000Z",
+  },
+  {
+    id: "dummy_restaurant_1",
+    username: "dummy_restaurant_1",
+    email: "kabir@crownspice.com.au",
+    displayName: "Chef Kabir — Crown St Spice Room",
+    handle: "@crown_spice_owner",
+    avatarInitials: "CK",
+    passwordHash:
+      "scrypt:16384:8:1:53c16aa4291a13def2aadd7a0805fadb:3f322081f795559cce96f1f7d9b006c7e4296a2851ae7d884046580def3da72af258ad0e943338df186bc071062fb83b4683240d586c76516f74b1302b3a8e69",
+    role: "restaurant_owner",
+    homeCity: "Sydney",
+    managedRestaurantId: "rest-crown-spice",
+    bio: "Owner & Executive Chef at Crown St Spice Room, Surry Hills NSW.",
+    createdAt: "2026-11-01T00:10:00.000Z",
+  },
+  {
+    id: "dummy_restaurant_2",
+    username: "dummy_restaurant_2",
+    email: "devika@flinderspavilion.com.au",
+    displayName: "Chef Devika — Flinders Lane Pavilion",
+    handle: "@flinders_pavilion",
+    avatarInitials: "CD",
+    passwordHash:
+      "scrypt:16384:8:1:0655f8743369fd4927bb18f39bd9e390:393050badaf1708e651b9695c499a9072478c4b769b7ecc759a4371ec476785137cd26155b11a68a973c5b1185d0c811fa56952918a1962796107fdc17d9b375",
+    role: "restaurant_owner",
+    homeCity: "Melbourne",
+    managedRestaurantId: "rest-flinders-pavilion",
+    bio: "Culinary Director at Flinders Lane Pavilion, Melbourne CBD VIC.",
+    createdAt: "2026-11-01T00:15:00.000Z",
+  },
+  {
+    id: "dummy_restaurant_3",
+    username: "dummy_restaurant_3",
+    email: "rohan@oxfordmoderne.com.au",
+    displayName: "Chef Rohan — Oxford Moderne Indian",
+    handle: "@oxford_moderne",
+    avatarInitials: "CR",
+    passwordHash:
+      "scrypt:16384:8:1:03f02e6e840825ca06ddc4a458956a6b:25c0536f7b90b954bab7bcd44b77adb1453cc2096a4a9b99a1c5c436f0c8f75e3bc80f898077184bc03fbaac027544cd3dc99135516ff41c9a6cd52bbff5df9e",
+    role: "restaurant_owner",
+    homeCity: "Sydney",
+    managedRestaurantId: "rest-oxford-moderne",
+    bio: "Chef-Partner at Oxford Moderne Indian, Darlinghurst NSW.",
+    createdAt: "2026-11-01T00:20:00.000Z",
+  },
+];
+
+function buildSeedMenuItemsAndReviews(): {
+  menuItems: MenuItem[];
+  reviews: DishReview[];
+} {
   const allReviews: DishReview[] = [];
   const computedMenuItems: MenuItem[] = [];
 
@@ -2466,8 +2693,10 @@ export function createSeedDatabase(): BottomUpDatabase {
       topSentimentTags: spec.topSentimentTags,
       constructiveTags: spec.constructiveTags,
       isAvailable: spec.isAvailable,
+      isFeatured: Boolean(spec.isFeatured ?? SEED_FEATURED_DISH_IDS.has(spec.id)),
       prepTimeMinutes: spec.prepTimeMinutes,
       plateIllustration: spec.plateIllustration,
+      imageUrl: spec.imageUrl ?? SEED_DISH_IMAGE_URLS[spec.id],
       recipeUpdatedAt: spec.recipeUpdatedAt,
       recipeUpdateChangelog: spec.recipeUpdateChangelog,
     };
@@ -2481,10 +2710,19 @@ export function createSeedDatabase(): BottomUpDatabase {
     });
   });
 
+  return { menuItems: computedMenuItems, reviews: allReviews };
+}
+
+export const SEED_MENU_ITEMS: MenuItem[] = buildSeedMenuItemsAndReviews().menuItems;
+
+export function createSeedDatabase(): BottomUpDatabase {
+  const { menuItems: computedMenuItems, reviews: allReviews } =
+    buildSeedMenuItemsAndReviews();
   const partnerListings = buildPartnerListings(computedMenuItems, RESTAURANTS);
 
   return {
-    schemaVersion: 4,
+    schemaVersion: 6,
+    appUsers: SEED_APP_USERS,
     restaurants: RESTAURANTS,
     menuItems: computedMenuItems,
     dishReviews: allReviews,
@@ -2493,6 +2731,6 @@ export function createSeedDatabase(): BottomUpDatabase {
     diagnosticAlerts: SEED_DIAGNOSTIC_ALERTS,
     winBackCampaigns: SEED_WIN_BACK_CAMPAIGNS,
     directOrders: SEED_DIRECT_ORDERS,
-    lastUpdatedAt: "2026-11-27T09:00:00.000Z",
+    lastUpdatedAt: "2026-11-29T09:00:00.000Z",
   };
 }

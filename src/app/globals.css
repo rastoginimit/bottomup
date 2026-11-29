@@ -1,12 +1,12 @@
 @import "tailwindcss";
 
 :root {
-  --background: #faf8f5;
+  --background: #ffffff;
   --surface: #ffffff;
-  --surface-muted: #f3efea;
-  --foreground: #1c1917;
-  --muted: #57534e;
-  --border-warm: #e7e2da;
+  --surface-muted: #f8fafc;
+  --foreground: #0f172a;
+  --muted: #475569;
+  --border-warm: #e2e8f0;
   --accent-terracotta: #c2410c;
   --accent-saffron: #d97706;
 }
@@ -34,6 +34,15 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* Subtle custom scrollbar for drawers */
 ::-webkit-scrollbar {
   width: 8px;
@@ -41,14 +50,14 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #f3efea;
+  background: #f8fafc;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #d6cfc7;
+  background: #cbd5e1;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #a8a29e;
+  background: #94a3b8;
 }

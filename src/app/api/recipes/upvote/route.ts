@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireDinerSession } from "@/lib/auth";
 import { upvoteRecipeVideo } from "@/lib/db/repository";
 import {
   enforceRateLimit,
@@ -12,6 +13,7 @@ export async function POST(request: NextRequest) {
   try {
     verifySameOrigin(request);
     enforceRateLimit(request, "recipes:upvote", 25, 60_000);
+    await requireDinerSession(request);
 
     const body = await readBoundedJson<{ recipeId?: string }>(request, 4_096);
 

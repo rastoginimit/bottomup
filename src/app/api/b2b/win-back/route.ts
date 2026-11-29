@@ -1,18 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireRestaurantOwnerSession } from "@/lib/auth";
 import { launchWinBackCampaign } from "@/lib/db/repository";
 import {
-  authorizeB2BMutation,
   enforceRateLimit,
   readBoundedJson,
   safeErrorResponse,
   ValidationError,
+  verifySameOrigin,
 } from "@/lib/security";
 import { LaunchWinBackInput } from "@/types/domain";
 
 export async function POST(request: NextRequest) {
   try {
-    authorizeB2BMutation(request);
+    verifySameOrigin(request);
     enforceRateLimit(request, "b2b:win-back", 12, 60_000);
+    await requireRestaurantOwnerSession(undefined, request);
 
     const body = await readBoundedJson<Partial<LaunchWinBackInput>>(
       request,
@@ -30,6 +32,8 @@ export async function POST(request: NextRequest) {
         400
       );
     }
+
+    await requireRestaurantOwnerSession(body.restaurantId, request);
 
     const result = await launchWinBackCampaign({
       restaurantId: body.restaurantId,

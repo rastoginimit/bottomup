@@ -4,7 +4,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   Bike,
-  CheckCircle2,
   ChefHat,
   ClipboardCheck,
   Compass,
@@ -17,7 +16,6 @@ import {
   MapPin,
   Minus,
   Plus,
-  Search,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
@@ -37,15 +35,11 @@ import {
 } from "@/lib/domain-math";
 import { toSafeExternalHttpsUrl } from "@/lib/url-safety";
 import {
-  CityFilter,
-  CONSTRUCTIVE_SENTIMENT_TAGS,
-  CreateReviewResult,
   DishReview,
   FulfillmentMode,
   MenuItem,
-  OrderChannel,
   PartnerListing,
-  POSITIVE_SENTIMENT_TAGS,
+  PublicSessionUser,
   RecipeVideo,
   Restaurant,
   WinBackCampaign,
@@ -58,10 +52,10 @@ export type DishDrawerTab = "order" | "cook" | "reviews";
 
 interface DishDetailReviewDrawerProps {
   item: MenuItem | null;
+  sessionUser?: PublicSessionUser | null;
+  onRequireDinerAuth?: (onAuthenticatedDiner: () => void) => void;
   initialTab?: DishDrawerTab;
   openNonce?: number;
-  selectedCity: CityFilter;
-  allowDishPicker?: boolean;
   returnVenue: Restaurant | null;
   onBackToVenue: () => void;
   allMenuItems: MenuItem[];
@@ -74,6 +68,8 @@ interface DishDetailReviewDrawerProps {
   onChangeFulfillmentMode: (mode: FulfillmentMode) => void;
   hasDeliveryPass: boolean;
   onToggleDeliveryPass: () => void;
+  dinerCoords?: { lat: number; lng: number } | null;
+  dinerDistanceKm?: number;
   cartQty: number;
   onAddQtyToCart: (
     menuItemId: string,
@@ -82,367 +78,18 @@ interface DishDetailReviewDrawerProps {
   ) => void;
   onSelectDish: (item: MenuItem) => void;
   onInspectVenue: (restaurant: Restaurant) => void;
-  onReviewSubmitted: (result: CreateReviewResult) => void;
+  onOpenQuickRate: (item: MenuItem, restaurant: Restaurant) => void;
   onRecipeUpvoted: (updatedRecipe: RecipeVideo) => void;
   onOpenSubmitRecipe: (canonicalDishSlug: string) => void;
   onClose: () => void;
 }
 
-const ORDER_CHANNEL_OPTIONS: OrderChannel[] = [
-  "Dine-In",
-  "BottomUp Direct",
-  "Direct Pickup",
-  "UberEats",
-  "DoorDash",
-  "Menulog",
-];
-
-function InteractiveStarRow({
-  label,
-  value,
-  onChange,
-  large = false,
-}: {
-  label: string;
-  value: number;
-  onChange: (next: number) => void;
-  large?: boolean;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-2">
-      <span
-        className={
-          large
-            ? "text-sm font-bold text-stone-900"
-            : "text-xs font-medium text-stone-700"
-        }
-      >
-        {label}
-      </span>
-      <div className="inline-flex items-center gap-1">
-        {[1, 2, 3, 4, 5].map((star) => {
-          const active = star <= value;
-          return (
-            <button
-              key={star}
-              type="button"
-              onClick={() => onChange(star)}
-              aria-label={`${label}: ${star} out of 5 stars`}
-              className="p-0.5 rounded-md hover:scale-110 transition-transform cursor-pointer"
-            >
-              <Star
-                className={`${large ? "h-6 w-6" : "h-4 w-4"} ${
-                  active
-                    ? "fill-amber-500 text-amber-500"
-                    : "fill-stone-200 text-stone-300"
-                }`}
-              />
-            </button>
-          );
-        })}
-        <span className="ml-1 w-6 text-right text-xs font-bold text-stone-900 tabular-nums">
-          {value}.0
-        </span>
-      </div>
-    </div>
-  );
-}
-
-/**
- * Keyed by `item.id` so switching dishes via 5km Peer Benchmark or Quick Picker
- * cleanly resets all scores, tags (`[]` by default), and tasting notes!
- */
-function DishReviewComposer({
-  item,
-  restaurant,
-  onReviewSubmitted,
-}: {
-  item: MenuItem;
-  restaurant: Restaurant;
-  onReviewSubmitted: (result: CreateReviewResult) => void;
-}) {
-  const [rating, setRating] = useState(5);
-  const [tasteScore, setTasteScore] = useState(5);
-  const [portionScore, setPortionScore] = useState(5);
-  const [valueScore, setValueScore] = useState(5);
-  const [spiceAccuracyScore, setSpiceAccuracyScore] = useState(5);
-  const [selectedTags, setSelectedTags] = useState<string[]>([]);
-  const [orderedVia, setOrderedVia] = useState<OrderChannel>("Dine-In");
-  const [reviewerName, setReviewerName] = useState("");
-  const [comment, setComment] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [impactBanner, setImpactBanner] = useState<CreateReviewResult | null>(
-    null
-  );
-
-  const toggleTag = (tag: string) => {
-    setSelectedTags((prev) =>
-      prev.includes(tag)
-        ? prev.filter((t) => t !== tag)
-        : prev.length < 4
-        ? [...prev, tag]
-        : prev
-    );
-  };
-
-  const handleOverallStarChange = (next: number) => {
-    setRating(next);
-    setTasteScore(next);
-    setPortionScore(next);
-    setValueScore(next);
-    setSpiceAccuracyScore(next);
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMessage(null);
-    setImpactBanner(null);
-    setSubmitting(true);
-
-    try {
-      const response = await fetch("/api/reviews", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          menuItemId: item.id,
-          reviewerName: reviewerName.trim() || "Sydney/Melb Foodie",
-          rating,
-          tasteScore,
-          portionScore,
-          valueScore,
-          spiceAccuracyScore,
-          selectedTags,
-          comment,
-          orderedVia,
-        }),
-      });
-
-      const payload = await response.json();
-      if (!response.ok || !payload.ok) {
-        throw new Error(payload.error || "Unable to submit review.");
-      }
-
-      const result = payload.result as CreateReviewResult;
-      setImpactBanner(result);
-      setComment("");
-      setSelectedTags([]);
-      onReviewSubmitted(result);
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : "Failed to submit review."
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <div className="space-y-4">
-      {impactBanner && (
-        <div
-          role="status"
-          className="rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-950 shadow-xs"
-        >
-          <div className="flex items-start gap-2.5">
-            <Sparkles className="h-5 w-5 text-emerald-700 shrink-0 mt-0.5" />
-            <div>
-              <h4 className="text-sm font-bold">
-                Dish Score Updated Live & Persisted!
-              </h4>
-              <p className="mt-1 text-xs leading-relaxed tabular-nums">
-                Your review updated <strong>{item.name}</strong> from{" "}
-                <strong>{impactBanner.previousDishRating.toFixed(1)}★</strong> →{" "}
-                <strong>{impactBanner.newDishRating.toFixed(1)}★</strong> (
-                {impactBanner.ratingShiftDelta >= 0 ? "+" : ""}
-                {impactBanner.ratingShiftDelta.toFixed(1)}★ shift across{" "}
-                {impactBanner.newReviewCount} verified dish reviews).
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <form
-        onSubmit={handleSubmit}
-        className="rounded-2xl border border-stone-300 bg-white p-5 shadow-xs space-y-4"
-      >
-        <div className="flex items-center justify-between">
-          <h3 className="font-editorial text-lg font-bold text-stone-900">
-            Rate This Dish
-          </h3>
-          <span className="text-[11px] text-stone-500">
-            Updates live dish ranking immediately
-          </span>
-        </div>
-
-        <div className="rounded-xl bg-[#FAF8F5] p-3.5 space-y-2.5 border border-stone-200">
-          <InteractiveStarRow
-            label="Overall Dish Rating"
-            value={rating}
-            onChange={handleOverallStarChange}
-            large
-          />
-          <div className="border-t border-stone-200 pt-2.5 grid gap-2 sm:grid-cols-2">
-            <InteractiveStarRow
-              label="Taste"
-              value={tasteScore}
-              onChange={setTasteScore}
-            />
-            <InteractiveStarRow
-              label="Portion"
-              value={portionScore}
-              onChange={setPortionScore}
-            />
-            <InteractiveStarRow
-              label="Value ($AUD)"
-              value={valueScore}
-              onChange={setValueScore}
-            />
-            <InteractiveStarRow
-              label="Spice Accuracy"
-              value={spiceAccuracyScore}
-              onChange={setSpiceAccuracyScore}
-            />
-          </div>
-        </div>
-
-        {/* Culinary Sentiment Tag Chips */}
-        <div>
-          <span className="block text-xs font-bold text-stone-700 mb-2">
-            Optional Culinary Tasting Tags (pick up to 4)
-          </span>
-          <div className="flex flex-wrap gap-1.5">
-            {POSITIVE_SENTIMENT_TAGS.map((tag) => {
-              const selected = selectedTags.includes(tag);
-              return (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => toggleTag(tag)}
-                  aria-pressed={selected}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
-                    selected
-                      ? "bg-emerald-700 text-white"
-                      : "bg-emerald-50 text-emerald-900 border border-emerald-200 hover:bg-emerald-100"
-                  }`}
-                >
-                  + {tag}
-                </button>
-              );
-            })}
-            {CONSTRUCTIVE_SENTIMENT_TAGS.map((tag) => {
-              const selected = selectedTags.includes(tag);
-              return (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => toggleTag(tag)}
-                  aria-pressed={selected}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
-                    selected
-                      ? "bg-rose-700 text-white"
-                      : "bg-rose-50 text-rose-900 border border-rose-200 hover:bg-rose-100"
-                  }`}
-                >
-                  ! {tag}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Ordered Via & Name */}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label
-              htmlFor="reviewer-name-input"
-              className="block text-xs font-bold text-stone-700 mb-1"
-            >
-              Your Name
-            </label>
-            <input
-              id="reviewer-name-input"
-              type="text"
-              value={reviewerName}
-              onChange={(e) => setReviewerName(e.target.value)}
-              placeholder="e.g. Maya Patel"
-              className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs text-stone-900 placeholder:text-stone-400 focus:outline-2 focus:outline-orange-700"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="ordered-via-select"
-              className="block text-xs font-bold text-stone-700 mb-1"
-            >
-              Ordered Via
-            </label>
-            <select
-              id="ordered-via-select"
-              value={orderedVia}
-              onChange={(e) => setOrderedVia(e.target.value as OrderChannel)}
-              className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-900 focus:outline-2 focus:outline-orange-700"
-            >
-              {ORDER_CHANNEL_OPTIONS.map((ch) => (
-                <option key={ch} value={ch}>
-                  {ch}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Tasting Comment */}
-        <div>
-          <label
-            htmlFor="review-comment-textarea"
-            className="block text-xs font-bold text-stone-700 mb-1"
-          >
-            Dish Tasting Note
-          </label>
-          <textarea
-            id="review-comment-textarea"
-            rows={3}
-            required
-            value={comment}
-            onChange={(e) => setComment(e.target.value)}
-            placeholder={`How was the ${item.name} at ${restaurant.name}? Was the flavour, smoke, crunch, or portion worth ${formatAud(
-              item.basePriceAud
-            )}?`}
-            className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs text-stone-900 placeholder:text-stone-400 focus:outline-2 focus:outline-orange-700"
-          />
-        </div>
-
-        {errorMessage && (
-          <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800 border border-rose-200">
-            {errorMessage}
-          </p>
-        )}
-
-        <button
-          type="submit"
-          disabled={submitting}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-orange-700 px-4 py-3 text-xs font-bold text-white shadow-xs hover:bg-orange-800 disabled:opacity-50 transition-colors cursor-pointer"
-        >
-          <CheckCircle2 className="h-4 w-4" />
-          <span>
-            {submitting
-              ? "Saving Dish Review…"
-              : `Publish ${rating}★ Dish Review`}
-          </span>
-        </button>
-      </form>
-    </div>
-  );
-}
-
 export function DishDetailReviewDrawer({
   item,
+  sessionUser,
+  onRequireDinerAuth,
   initialTab = "order",
   openNonce = 0,
-  selectedCity,
-  allowDishPicker = false,
   returnVenue,
   onBackToVenue,
   allMenuItems,
@@ -455,16 +102,17 @@ export function DishDetailReviewDrawer({
   onChangeFulfillmentMode,
   hasDeliveryPass,
   onToggleDeliveryPass,
+  dinerCoords,
+  dinerDistanceKm,
   cartQty,
   onAddQtyToCart,
   onSelectDish,
   onInspectVenue,
-  onReviewSubmitted,
+  onOpenQuickRate,
   onRecipeUpvoted,
   onOpenSubmitRecipe,
   onClose,
 }: DishDetailReviewDrawerProps) {
-  const [pickerSearch, setPickerSearch] = useState("");
   const [copiedPromoItemId, setCopiedPromoItemId] = useState<string | null>(
     null
   );
@@ -514,23 +162,6 @@ export function DishDetailReviewDrawer({
 
   const restaurant = item ? restaurantMap.get(item.restaurantId) ?? null : null;
 
-  const scopedPickerItems = useMemo(() => {
-    const q = pickerSearch.trim().toLowerCase();
-    return allMenuItems.filter((m) => {
-      const v = restaurantMap.get(m.restaurantId);
-      if (!v) return false;
-      if (selectedCity !== "All Australia" && v.city !== selectedCity) {
-        return false;
-      }
-      if (q.length > 0) {
-        const hay =
-          `${m.name} ${m.canonicalDishName} ${v.name} ${v.suburb}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [allMenuItems, restaurantMap, selectedCity, pickerSearch]);
-
   const itemReviews = useMemo(() => {
     if (!item) return [];
     return allReviews
@@ -576,7 +207,8 @@ export function DishDetailReviewDrawer({
       allPartnerListings,
       compareQty,
       fulfillmentMode,
-      hasDeliveryPass
+      hasDeliveryPass,
+      dinerDistanceKm ?? dinerCoords
     );
   }, [
     item,
@@ -585,6 +217,8 @@ export function DishDetailReviewDrawer({
     compareQty,
     fulfillmentMode,
     hasDeliveryPass,
+    dinerDistanceKm,
+    dinerCoords,
   ]);
 
   if (!item || !restaurant) return null;
@@ -631,18 +265,18 @@ export function DishDetailReviewDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-stone-950/60 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex justify-end bg-slate-950/60 backdrop-blur-xs"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="dish-detail-drawer-title"
     >
       <div
-        className="relative flex h-full w-full max-w-2xl flex-col overflow-y-auto bg-[#FAF8F5] shadow-2xl"
+        className="relative flex h-full w-full max-w-2xl flex-col overflow-y-auto bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Visual Banner */}
-        <div className="relative h-44 w-full shrink-0">
+        <div className="relative h-48 w-full shrink-0">
           <DishPlateVisual
             illustration={item.plateIllustration}
             dishName={item.name}
@@ -653,92 +287,58 @@ export function DishDetailReviewDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close dish detail drawer"
-            className="absolute top-4 right-4 rounded-xl bg-stone-950/70 p-2 text-white hover:bg-stone-900 transition-colors cursor-pointer"
+            className="absolute top-4 right-4 rounded-xl bg-slate-950/70 p-2 text-white hover:bg-slate-900 transition-colors cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
 
-          <div className="absolute top-4 left-4">
+          <div className="absolute top-4 left-4 flex flex-wrap items-center gap-2">
             <ParadoxBadge paradox={paradox} />
+            {dinerDistanceKm !== undefined && (
+              <span className="rounded-full bg-white/95 backdrop-blur-xs px-2.5 py-1 text-xs font-extrabold text-slate-900 border border-slate-200 shadow-2xs tabular-nums">
+                📍 {dinerDistanceKm.toFixed(1)} km
+              </span>
+            )}
           </div>
 
-          <div className="absolute bottom-3 right-4 rounded-full bg-white/95 px-3 py-1 text-sm font-extrabold text-stone-900 shadow-xs tabular-nums">
+          <div className="absolute bottom-3 right-4 rounded-full bg-white/95 px-3 py-1 text-sm font-extrabold text-slate-900 shadow-xs tabular-nums">
             Base {formatAud(item.basePriceAud)} AUD
           </div>
         </div>
 
         {/* Summary Header */}
-        <div className="px-5 pt-5 pb-3 sm:px-7 space-y-4 bg-[#FAF8F5]">
-          {returnVenue && (
+        <div className="px-5 pt-5 pb-3 sm:px-7 space-y-4 bg-white">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {returnVenue ? (
+              <button
+                type="button"
+                onClick={onBackToVenue}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5 text-orange-700" />
+                <span>← Back to {returnVenue.name} Menu</span>
+              </button>
+            ) : (
+              <span />
+            )}
+
             <button
               type="button"
-              onClick={onBackToVenue}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-bold text-stone-800 hover:bg-stone-100 transition-colors cursor-pointer"
+              onClick={() => onOpenQuickRate(item, restaurant)}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-slate-900 px-3.5 py-1.5 text-xs font-extrabold text-white shadow-2xs hover:bg-orange-700 transition-colors cursor-pointer"
             >
-              <ArrowLeft className="h-3.5 w-3.5 text-orange-700" />
-              <span>← Back to {returnVenue.name} Menu</span>
+              <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+              <span>★ Rate This Dish</span>
             </button>
-          )}
-
-          {allowDishPicker && (
-            <div className="rounded-2xl border border-orange-200 bg-orange-50/70 p-3.5 space-y-2">
-              <label
-                htmlFor="quick-dish-selector"
-                className="block text-xs font-bold uppercase tracking-wider text-orange-900"
-              >
-                Select Dish in {selectedCity} ({scopedPickerItems.length})
-              </label>
-
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
-                <input
-                  type="search"
-                  value={pickerSearch}
-                  onChange={(e) => setPickerSearch(e.target.value)}
-                  placeholder="Quick filter dish or venue name…"
-                  aria-label="Filter dishes in selector"
-                  className="w-full rounded-xl border border-orange-200 bg-white py-1.5 pl-8 pr-3 text-xs text-stone-900 placeholder:text-stone-400 focus:outline-2 focus:outline-orange-700"
-                />
-              </div>
-
-              <select
-                id="quick-dish-selector"
-                value={
-                  scopedPickerItems.some((m) => m.id === item.id)
-                    ? item.id
-                    : scopedPickerItems[0]?.id ?? item.id
-                }
-                onChange={(e) => {
-                  const chosen = allMenuItems.find(
-                    (m) => m.id === e.target.value
-                  );
-                  if (chosen) onSelectDish(chosen);
-                }}
-                className="w-full rounded-xl border border-orange-300 bg-white px-3 py-2 text-xs font-semibold text-stone-900 focus:outline-2 focus:outline-orange-700"
-              >
-                {(scopedPickerItems.length > 0
-                  ? scopedPickerItems
-                  : [item]
-                ).map((m) => {
-                  const v = restaurantMap.get(m.restaurantId);
-                  return (
-                    <option key={m.id} value={m.id}>
-                      {m.name} — {v?.name} ({v?.suburb}) ·{" "}
-                      {m.dishRating.toFixed(1)}★
-                    </option>
-                  );
-                })}
-              </select>
-            </div>
-          )}
+          </div>
 
           <div>
-            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-orange-800">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-orange-700">
               <span>{item.canonicalDishName}</span>
               <span>·</span>
               <span>{item.category}</span>
               {item.spiceLevel > 0 && (
-                <span className="inline-flex items-center gap-0.5 text-orange-700">
+                <span className="inline-flex items-center gap-0.5 text-orange-600">
                   ·{" "}
                   {Array.from({ length: item.spiceLevel }).map((_, i) => (
                     <Flame
@@ -752,46 +352,63 @@ export function DishDetailReviewDrawer({
 
             <h2
               id="dish-detail-drawer-title"
-              className="mt-1 font-editorial text-2xl font-bold text-stone-900 sm:text-3xl"
+              className="mt-1 font-editorial text-2xl font-bold text-slate-900 sm:text-3xl"
             >
               {item.name}
             </h2>
 
-            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => {
                   onClose();
                   onInspectVenue(restaurant);
                 }}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-800 hover:text-orange-800 cursor-pointer"
+                className="inline-flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-800 hover:text-orange-700 cursor-pointer"
               >
-                <Store className="h-3.5 w-3.5 text-stone-500" />
+                <Store className="h-3.5 w-3.5 text-slate-500" />
                 <span>{restaurant.name}</span>
-                <span className="text-stone-500">
+                <span className="text-slate-500">
                   ({restaurant.suburb}, {restaurant.city})
                 </span>
+                {dinerDistanceKm !== undefined && (
+                  <span className="font-bold text-slate-700 tabular-nums">
+                    · 📍 {dinerDistanceKm.toFixed(1)} km
+                  </span>
+                )}
                 <span className="text-orange-700 underline">Full Menu →</span>
               </button>
 
-              <span className="text-xs font-extrabold text-stone-900 tabular-nums">
-                Dish {item.dishRating.toFixed(1)}★ vs Venue{" "}
-                {restaurant.venueRating.toFixed(1)}★ ({paradox.shortDeltaText})
-              </span>
+              <div className="flex items-center gap-1.5 tabular-nums">
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-xs font-extrabold border ${
+                    item.dishRating >= 4.5
+                      ? "bg-amber-50 border-amber-300 text-slate-900"
+                      : item.dishRating < 3.8
+                      ? "bg-rose-50 border-rose-200 text-rose-900"
+                      : "bg-slate-100 border-slate-200 text-slate-900"
+                  }`}
+                >
+                  🍽️ Dish {item.dishRating.toFixed(1)}★ ({item.reviewCount})
+                </span>
+                <span className="rounded-full bg-slate-50 border border-slate-200/90 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                  🏪 Venue {restaurant.venueRating.toFixed(1)}★
+                </span>
+              </div>
             </div>
 
-            <p className="mt-2.5 text-xs leading-relaxed text-stone-600">
+            <p className="mt-2.5 text-xs leading-relaxed text-slate-600">
               {item.description}
             </p>
           </div>
         </div>
 
-        {/* Sticky 3-Tab Switcher preventing scroll fatigue */}
-        <div className="sticky top-0 z-20 border-y border-stone-200 bg-[#FAF8F5]/95 px-5 py-2.5 backdrop-blur-md sm:px-7">
+        {/* Sticky 3-Tab Switcher */}
+        <div className="sticky top-0 z-20 border-y border-slate-200/80 bg-white/95 px-5 py-2.5 backdrop-blur-md sm:px-7">
           <div
             role="tablist"
             aria-label="Dish inspector sections"
-            className="grid grid-cols-3 gap-1 rounded-xl border border-stone-200 bg-stone-200/70 p-1 tabular-nums"
+            className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200/80 bg-slate-100 p-1 tabular-nums"
           >
             <button
               type="button"
@@ -800,8 +417,8 @@ export function DishDetailReviewDrawer({
               onClick={() => setActiveTab("order")}
               className={`rounded-lg px-2.5 py-2 text-xs font-bold transition-all cursor-pointer ${
                 activeTab === "order"
-                  ? "bg-stone-900 text-white shadow-2xs"
-                  : "text-stone-700 hover:text-stone-900"
+                  ? "bg-slate-900 text-white shadow-2xs"
+                  : "text-slate-700 hover:text-slate-900"
               }`}
             >
               🛵 Order & Prices
@@ -814,8 +431,8 @@ export function DishDetailReviewDrawer({
               onClick={() => setActiveTab("cook")}
               className={`rounded-lg px-2.5 py-2 text-xs font-bold transition-all cursor-pointer ${
                 activeTab === "cook"
-                  ? "bg-stone-900 text-white shadow-2xs"
-                  : "text-stone-700 hover:text-stone-900"
+                  ? "bg-slate-900 text-white shadow-2xs"
+                  : "text-slate-700 hover:text-slate-900"
               }`}
             >
               🎬 Cook vs Order ({matchingRecipes.length})
@@ -828,8 +445,8 @@ export function DishDetailReviewDrawer({
               onClick={() => setActiveTab("reviews")}
               className={`rounded-lg px-2.5 py-2 text-xs font-bold transition-all cursor-pointer ${
                 activeTab === "reviews"
-                  ? "bg-stone-900 text-white shadow-2xs"
-                  : "text-stone-700 hover:text-stone-900"
+                  ? "bg-slate-900 text-white shadow-2xs"
+                  : "text-slate-700 hover:text-slate-900"
               }`}
             >
               ⭐ Reviews ({itemReviews.length})
@@ -942,29 +559,29 @@ export function DishDetailReviewDrawer({
             <>
               <section
                 aria-label="Compare Delivery and Direct Prices"
-                className="rounded-2xl border border-stone-300 bg-white p-5 shadow-xs space-y-4"
+                className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs space-y-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-800">
                       Transparent Price Comparison · AUD $
                     </span>
-                    <h3 className="font-editorial text-lg font-bold text-stone-900">
+                    <h3 className="font-editorial text-lg font-bold text-slate-900">
                       Compare Delivery & Direct Prices
                     </h3>
                   </div>
 
                   {/* Delivery vs Pickup + Quantity Stepper */}
                   <div className="flex items-center gap-2">
-                    <div className="inline-flex rounded-xl border border-stone-200 bg-stone-100 p-0.5">
+                    <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5">
                       <button
                         type="button"
                         onClick={() => onChangeFulfillmentMode("Delivery")}
                         aria-pressed={fulfillmentMode === "Delivery"}
                         className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
                           fulfillmentMode === "Delivery"
-                            ? "bg-stone-900 text-white"
-                            : "text-stone-600 hover:text-stone-900"
+                            ? "bg-slate-900 text-white"
+                            : "text-slate-600 hover:text-slate-900"
                         }`}
                       >
                         <Bike className="h-3 w-3" />
@@ -976,8 +593,8 @@ export function DishDetailReviewDrawer({
                         aria-pressed={fulfillmentMode === "Pickup"}
                         className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
                           fulfillmentMode === "Pickup"
-                            ? "bg-stone-900 text-white"
-                            : "text-stone-600 hover:text-stone-900"
+                            ? "bg-slate-900 text-white"
+                            : "text-slate-600 hover:text-slate-900"
                         }`}
                       >
                         <Footprints className="h-3 w-3" />
@@ -985,23 +602,23 @@ export function DishDetailReviewDrawer({
                       </button>
                     </div>
 
-                    <div className="inline-flex items-center rounded-xl border border-stone-300 bg-[#FAF8F5] tabular-nums">
+                    <div className="inline-flex items-center rounded-xl border border-slate-200/90 bg-white tabular-nums">
                       <button
                         type="button"
                         onClick={() => setCompareQty(compareQty - 1)}
                         aria-label="Decrease comparison quantity"
-                        className="p-1.5 text-stone-700 hover:text-orange-800 cursor-pointer"
+                        className="p-1.5 text-slate-700 hover:text-orange-700 cursor-pointer"
                       >
                         <Minus className="h-3.5 w-3.5" />
                       </button>
-                      <span className="px-2 text-xs font-extrabold text-stone-900">
+                      <span className="px-2 text-xs font-extrabold text-slate-900">
                         Qty {compareQty}
                       </span>
                       <button
                         type="button"
                         onClick={() => setCompareQty(compareQty + 1)}
                         aria-label="Increase comparison quantity"
-                        className="p-1.5 text-stone-700 hover:text-orange-800 cursor-pointer"
+                        className="p-1.5 text-slate-700 hover:text-orange-700 cursor-pointer"
                       >
                         <Plus className="h-3.5 w-3.5" />
                       </button>
@@ -1011,8 +628,8 @@ export function DishDetailReviewDrawer({
 
                 {/* Uber One / DashPass Toggle */}
                 {fulfillmentMode === "Delivery" && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#FAF8F5] px-3 py-2 border border-stone-200">
-                    <span className="text-[11px] text-stone-600">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50/80 px-3 py-2 border border-slate-200/80">
+                    <span className="text-[11px] text-slate-600">
                       Test membership economics ($0 app delivery fee):
                     </span>
                     <button
@@ -1021,8 +638,8 @@ export function DishDetailReviewDrawer({
                       aria-pressed={hasDeliveryPass}
                       className={`rounded-full px-2.5 py-1 text-[11px] font-bold border transition-colors cursor-pointer ${
                         hasDeliveryPass
-                          ? "bg-amber-400 text-stone-950 border-amber-500"
-                          : "bg-white text-stone-700 border-stone-300 hover:bg-stone-100"
+                          ? "bg-amber-400 text-slate-950 border-amber-500"
+                          : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
                       }`}
                     >
                       {hasDeliveryPass ? "✓" : "○"} Uber One / DashPass ($0
@@ -1035,17 +652,36 @@ export function DishDetailReviewDrawer({
                 <div className="space-y-2.5">
                   {partnerComparisonOptions.map((opt) => {
                     if (!opt.available) {
+                      const isOutOfDeliveryZone =
+                        opt.isZeroCommission &&
+                        restaurant.directOrderAvailable &&
+                        fulfillmentMode === "Delivery";
                       return (
                         <div
                           key={opt.platform}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-stone-300 bg-stone-50 px-4 py-3 text-xs text-stone-500"
+                          className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed px-4 py-3 text-xs ${
+                            isOutOfDeliveryZone
+                              ? "border-amber-300 bg-amber-50/70 text-amber-950"
+                              : "border-slate-300 bg-slate-50 text-slate-500"
+                          }`}
                         >
-                          <span className="font-bold text-stone-700">
-                            Restaurant Direct (0% Commission)
-                          </span>
-                          <span className="rounded-full bg-stone-200/80 px-2.5 py-0.5 text-[11px] font-semibold text-stone-700">
-                            {opt.unavailableReason}
-                          </span>
+                          <div className="space-y-0.5 min-w-0 flex-1">
+                            <div className="font-bold text-slate-800">
+                              BottomUp Direct (0% Commission)
+                            </div>
+                            <div className="text-[11px] font-semibold">
+                              {opt.unavailableReason}
+                            </div>
+                          </div>
+                          {isOutOfDeliveryZone && (
+                            <button
+                              type="button"
+                              onClick={() => onChangeFulfillmentMode("Pickup")}
+                              className="shrink-0 rounded-lg bg-emerald-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-800 cursor-pointer"
+                            >
+                              Switch to Pickup ($0 Fee)
+                            </button>
+                          )}
                         </div>
                       );
                     }
@@ -1060,7 +696,7 @@ export function DishDetailReviewDrawer({
                         className={`rounded-xl border p-3.5 transition-all tabular-nums ${
                           opt.isCheapest
                             ? "border-emerald-400 bg-emerald-50/55 shadow-2xs"
-                            : "border-stone-200 bg-[#FAF8F5]/70"
+                            : "border-slate-200/80 bg-white"
                         }`}
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1132,7 +768,7 @@ export function DishDetailReviewDrawer({
                                 className={`mt-1.5 inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
                                   opt.isZeroCommission
                                     ? "bg-emerald-100/90 text-emerald-950 border border-emerald-300/80"
-                                    : "bg-stone-100 text-stone-600"
+                                    : "bg-slate-100 text-slate-600"
                                 }`}
                               >
                                 <Tag className="h-3 w-3 shrink-0" />
@@ -1143,10 +779,10 @@ export function DishDetailReviewDrawer({
 
                           <div className="flex items-center gap-3 ml-auto">
                             <div className="text-right">
-                              <div className="text-base font-extrabold text-stone-900">
+                              <div className="text-base font-extrabold text-slate-900">
                                 {formatAud(opt.totalLandedAud)}
                               </div>
-                              <div className="text-[10px] text-stone-500">
+                              <div className="text-[10px] text-slate-500">
                                 ~{opt.estimatedEtaMinutes} mins
                               </div>
                             </div>
@@ -1166,7 +802,7 @@ export function DishDetailReviewDrawer({
                                 href={safeDeepLinkUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-[11px] font-bold text-stone-800 hover:bg-stone-100"
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2.5 py-2 text-[11px] font-bold text-slate-800 hover:bg-slate-50"
                               >
                                 <span>Order on {opt.platform}</span>
                                 <ExternalLink className="h-3 w-3" />
@@ -1180,8 +816,8 @@ export function DishDetailReviewDrawer({
                 </div>
 
                 {/* Add to Smart Cart Bar */}
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-3">
-                  <span className="text-xs text-stone-600 tabular-nums">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+                  <span className="text-xs text-slate-600 tabular-nums">
                     {cartQty > 0
                       ? `Currently ${cartQty} in your Smart Cart`
                       : "Combine dishes across venues in Smart Cart to optimize fees"}
@@ -1190,7 +826,7 @@ export function DishDetailReviewDrawer({
                   <button
                     type="button"
                     onClick={() => onAddQtyToCart(item.id, compareQty, true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-orange-800 transition-colors cursor-pointer tabular-nums"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-orange-700 transition-colors cursor-pointer tabular-nums"
                   >
                     <ShoppingBag className="h-3.5 w-3.5 text-amber-300" />
                     <span>
@@ -1203,15 +839,15 @@ export function DishDetailReviewDrawer({
 
               {/* 5km Local Peer Benchmark */}
               {benchmark5km && benchmark5km.peerCount > 1 && (
-                <section className="rounded-2xl border border-stone-200 bg-white p-4">
+                <section className="rounded-2xl border border-slate-200/80 bg-white p-4">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-stone-700">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-700">
                       <Compass className="h-4 w-4 text-orange-700" />
                       <span>
                         5km {restaurant.city} {item.canonicalDishName} Benchmark
                       </span>
                     </div>
-                    <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-[11px] font-bold text-stone-800 tabular-nums">
+                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-800 tabular-nums">
                       Ranked #{benchmark5km.targetRank} of{" "}
                       {benchmark5km.peerCount}
                     </span>
@@ -1228,7 +864,7 @@ export function DishDetailReviewDrawer({
                           className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
                             isCurrent
                               ? "bg-amber-50 border border-amber-300 font-semibold"
-                              : "hover:bg-stone-50 border border-transparent"
+                              : "hover:bg-slate-50 border border-transparent"
                           }`}
                         >
                           <div className="min-w-0">
@@ -1361,6 +997,8 @@ export function DishDetailReviewDrawer({
                     <RecipeVideoCard
                       key={rv.id}
                       recipe={rv}
+                      sessionUser={sessionUser}
+                      onRequireDinerAuth={onRequireDinerAuth}
                       referenceTakeawayPriceAud={item.basePriceAud}
                       bestLocalMatch={best5kmPeer}
                       onUpvote={onRecipeUpvoted}
@@ -1422,13 +1060,25 @@ export function DishDetailReviewDrawer({
                 ))}
               </div>
 
-              {/* Keyed Frictionless Structured Review Composer */}
-              <DishReviewComposer
-                key={item.id}
-                item={item}
-                restaurant={restaurant}
-                onReviewSubmitted={onReviewSubmitted}
-              />
+              {/* Contextual Quick-Rate Callout */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-2xs">
+                <div>
+                  <h3 className="text-sm font-bold text-stone-900">
+                    Tasted {item.name} at {restaurant.name}?
+                  </h3>
+                  <p className="text-xs text-stone-500">
+                    Share your dish rating to update the live 5km leaderboard.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenQuickRate(item, restaurant)}
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-orange-700 px-4 py-2 text-xs font-extrabold text-white hover:bg-orange-800 transition-colors cursor-pointer"
+                >
+                  <Star className="h-3.5 w-3.5 fill-amber-300 text-amber-300" />
+                  <span>★ Rate Dish</span>
+                </button>
+              </div>
 
               {/* Existing Diner Reviews Feed */}
               <section aria-label="Diner dish reviews" className="space-y-3">
@@ -1465,7 +1115,7 @@ export function DishDetailReviewDrawer({
                               </span>
                             </div>
                             <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500">
-                              <span className="inline-flex items-center gap-1 rounded-md bg-stone-100 px-1.5 py-0.5 font-medium text-stone-700">
+                              <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
                                 <MapPin className="h-2.5 w-2.5" />
                                 {rev.orderedVia}
                               </span>
@@ -1524,7 +1174,7 @@ export function DishDetailReviewDrawer({
                         {rev.selectedTags.map((tag) => (
                           <span
                             key={tag}
-                            className="rounded-md bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-700"
+                            className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-700"
                           >
                             “{tag}”
                           </span>

@@ -33,6 +33,7 @@ interface SmartCartDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   selectedCity: CityFilter;
+  distanceByVenueId?: Map<string, number>;
   cartItems: CartItem[];
   fulfillmentMode: FulfillmentMode;
   onChangeFulfillmentMode: (mode: FulfillmentMode) => void;
@@ -56,6 +57,7 @@ export function SmartCartDrawer({
   isOpen,
   onClose,
   selectedCity,
+  distanceByVenueId,
   cartItems,
   fulfillmentMode,
   onChangeFulfillmentMode,
@@ -144,18 +146,18 @@ export function SmartCartDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-stone-950/60 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex justify-end bg-slate-950/60 backdrop-blur-xs"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="smart-cart-drawer-title"
     >
       <div
-        className="relative flex h-full w-full max-w-2xl flex-col bg-[#FAF8F5] shadow-2xl"
+        className="relative flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="border-b border-stone-200 bg-stone-900 px-6 py-5 text-white">
+        <div className="border-b border-slate-800 bg-slate-900 px-6 py-5 text-white">
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300">
@@ -266,7 +268,7 @@ export function SmartCartDrawer({
                 <button
                   type="button"
                   onClick={onLoadMixedSplitPreset}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-stone-300 bg-[#FAF8F5] px-4 py-2.5 text-xs font-bold text-stone-800 hover:bg-stone-100 transition-colors cursor-pointer"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200/90 bg-white px-4 py-2.5 text-xs font-bold text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
                 >
                   <Split className="h-3.5 w-3.5 text-emerald-700" />
                   <span>
@@ -282,105 +284,136 @@ export function SmartCartDrawer({
               {/* 1. Restaurant-Grouped Basket Items */}
               <section aria-label="Items in cart" className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-stone-500">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                     Your Basket ({optimization.totalItemsCount}{" "}
                     {optimization.totalItemsCount === 1 ? "item" : "items"}{" "}
                     across {optimization.venueCount}{" "}
                     {optimization.venueCount === 1 ? "venue" : "venues"})
                   </h3>
-                  <span className="text-[11px] text-stone-500">
+                  <span className="text-[11px] text-slate-500">
                     Delivery fee charged once per venue
                   </span>
                 </div>
 
                 {Array.from(groupedByVenue.values()).map(
-                  ({ restaurant, rows }) => (
-                    <div
-                      key={restaurant.id}
-                      className="rounded-2xl border border-stone-200 bg-white p-4 shadow-2xs space-y-3"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-2.5">
-                        <div className="flex items-center gap-2">
-                          <Store className="h-4 w-4 text-orange-700" />
-                          <span className="text-sm font-bold text-stone-900">
-                            {restaurant.name}
-                          </span>
-                          <span className="text-xs text-stone-500">
-                            ({restaurant.suburb})
-                          </span>
+                  ({ restaurant, rows }) => {
+                    const venueDistKm = distanceByVenueId?.get(restaurant.id);
+                    const maxDirectRadiusKm =
+                      restaurant.directDeliveryRadiusKm ?? 10;
+                    const isOutOfDirectZone =
+                      restaurant.directOrderAvailable &&
+                      fulfillmentMode === "Delivery" &&
+                      venueDistKm !== undefined &&
+                      venueDistKm > maxDirectRadiusKm;
+
+                    return (
+                      <div
+                        key={restaurant.id}
+                        className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-2xs space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Store className="h-4 w-4 text-orange-700" />
+                            <span className="text-sm font-bold text-slate-900">
+                              {restaurant.name}
+                            </span>
+                            <span className="text-xs text-slate-500">
+                              ({restaurant.suburb})
+                            </span>
+                            {venueDistKm !== undefined && (
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700 tabular-nums">
+                                📍 {venueDistKm.toFixed(1)} km
+                              </span>
+                            )}
+                          </div>
+
+                          {!restaurant.directOrderAvailable ? (
+                            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 border border-slate-200">
+                              Partner Apps Only (Direct Off)
+                            </span>
+                          ) : isOutOfDirectZone ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900 border border-amber-300 tabular-nums">
+                                Outside {maxDirectRadiusKm}km venue delivery zone (
+                                {venueDistKm!.toFixed(1)}km away)
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => onChangeFulfillmentMode("Pickup")}
+                                className="rounded-full bg-emerald-700 px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-emerald-800 cursor-pointer"
+                              >
+                                Switch to Pickup ($0)
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 border border-emerald-200 tabular-nums">
+                              💚 0% Direct Available (≤{maxDirectRadiusKm}km)
+                            </span>
+                          )}
                         </div>
 
-                        {restaurant.directOrderAvailable ? (
-                          <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 border border-emerald-200">
-                            💚 0% Commission Direct Available
-                          </span>
-                        ) : (
-                          <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-[11px] font-medium text-stone-600 border border-stone-200">
-                            Partner Apps Only (Direct Off)
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="space-y-2.5">
-                        {rows.map(({ item, quantity }) => (
-                          <div
-                            key={item.id}
-                            className="flex items-center justify-between gap-3"
-                          >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <DishPlateVisual
-                                illustration={item.plateIllustration}
-                                dishName={item.name}
-                                compact
-                                className="h-12 w-14 shrink-0 rounded-lg"
-                              />
-                              <div className="min-w-0">
-                                <div className="truncate text-xs font-bold text-stone-900">
-                                  {item.name}
-                                </div>
-                                <div className="text-[11px] text-stone-500 tabular-nums">
-                                  Base menu {formatAud(item.basePriceAud)} ea ·{" "}
-                                  {item.dishRating.toFixed(1)}★
+                        <div className="space-y-2.5">
+                          {rows.map(({ item, quantity }) => (
+                            <div
+                              key={item.id}
+                              className="flex items-center justify-between gap-3"
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <DishPlateVisual
+                                  illustration={item.plateIllustration}
+                                  dishName={item.name}
+                                  imageUrl={item.imageUrl}
+                                  compact
+                                  className="h-12 w-14 shrink-0 rounded-lg"
+                                />
+                                <div className="min-w-0">
+                                  <div className="truncate text-xs font-bold text-slate-900">
+                                    {item.name}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500 tabular-nums">
+                                    Base menu {formatAud(item.basePriceAud)} ea ·{" "}
+                                    {item.dishRating.toFixed(1)}★
+                                  </div>
                                 </div>
                               </div>
-                            </div>
 
-                            <div className="flex items-center gap-2 shrink-0">
-                              <div className="inline-flex items-center rounded-xl border border-stone-300 bg-[#FAF8F5]">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onUpdateQty(item.id, quantity - 1)
-                                  }
-                                  aria-label={`Decrease ${item.name} quantity`}
-                                  className="p-1.5 text-stone-700 hover:text-orange-800 cursor-pointer"
-                                >
-                                  <Minus className="h-3.5 w-3.5" />
-                                </button>
-                                <span className="w-6 text-center text-xs font-extrabold text-stone-900 tabular-nums">
-                                  {quantity}
+                              <div className="flex items-center gap-2 shrink-0">
+                                <div className="inline-flex items-center rounded-xl border border-slate-200/90 bg-white">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onUpdateQty(item.id, quantity - 1)
+                                    }
+                                    aria-label={`Decrease ${item.name} quantity`}
+                                    className="p-1.5 text-slate-700 hover:text-orange-700 cursor-pointer"
+                                  >
+                                    <Minus className="h-3.5 w-3.5" />
+                                  </button>
+                                  <span className="w-6 text-center text-xs font-extrabold text-slate-900 tabular-nums">
+                                    {quantity}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onUpdateQty(item.id, quantity + 1)
+                                    }
+                                    aria-label={`Increase ${item.name} quantity`}
+                                    className="p-1.5 text-slate-700 hover:text-orange-700 cursor-pointer"
+                                  >
+                                    <Plus className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+
+                                <span className="w-16 text-right text-xs font-bold text-slate-900 tabular-nums">
+                                  {formatAud(item.basePriceAud * quantity)}
                                 </span>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onUpdateQty(item.id, quantity + 1)
-                                  }
-                                  aria-label={`Increase ${item.name} quantity`}
-                                  className="p-1.5 text-stone-700 hover:text-orange-800 cursor-pointer"
-                                >
-                                  <Plus className="h-3.5 w-3.5" />
-                                </button>
                               </div>
-
-                              <span className="w-16 text-right text-xs font-bold text-stone-900 tabular-nums">
-                                {formatAud(item.basePriceAud * quantity)}
-                              </span>
                             </div>
-                          </div>
-                        ))}
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  )
+                    );
+                  }
                 )}
               </section>
 
@@ -402,7 +435,7 @@ export function SmartCartDrawer({
                       className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold border transition-colors cursor-pointer ${
                         hasDeliveryPass
                           ? "bg-amber-400 text-stone-950 border-amber-500"
-                          : "bg-white text-stone-700 border-stone-300 hover:bg-stone-100"
+                          : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
                       }`}
                     >
                       <span>
@@ -591,8 +624,8 @@ export function SmartCartDrawer({
                           }}
                           className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs transition-colors cursor-pointer tabular-nums ${
                             isPicked && effectiveStrategy === "single"
-                              ? "bg-orange-100/80 border border-orange-300 font-bold text-stone-900"
-                              : "bg-[#FAF8F5] hover:bg-stone-100 border border-stone-200/70 text-stone-800"
+                              ? "bg-orange-100/80 border border-orange-300 font-bold text-slate-900"
+                              : "bg-white hover:bg-slate-50 border border-slate-200/80 text-slate-800"
                           }`}
                         >
                           <div className="flex items-center gap-2">
@@ -606,10 +639,10 @@ export function SmartCartDrawer({
                             )}
                           </div>
                           <div className="flex items-center gap-2">
-                            <span className="text-[11px] text-stone-500">
+                            <span className="text-[11px] text-slate-500">
                               ~{opt.maxEtaMinutes}m
                             </span>
-                            <span className="font-extrabold text-stone-900">
+                            <span className="font-extrabold text-slate-900">
                               {formatAud(opt.grandTotalAud)}
                             </span>
                           </div>
@@ -620,12 +653,12 @@ export function SmartCartDrawer({
                     {nonCoveringSingleOptions.map((opt) => (
                       <div
                         key={opt.platform}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-stone-100/80 px-3 py-2 text-[11px] text-stone-500 border border-stone-200/60"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2 text-[11px] text-slate-500 border border-slate-200/80"
                       >
                         <span className="font-semibold">{opt.platform}</span>
                         <span>
                           Unavailable for 1-checkout:{" "}
-                          {opt.missingVenueNames.join(", ")} (Direct Off)
+                          {opt.missingVenueNames.join(", ")} (Direct Off or Out of Delivery Zone)
                         </span>
                       </div>
                     ))}
