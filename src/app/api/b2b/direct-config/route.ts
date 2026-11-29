@@ -38,6 +38,10 @@ export async function PATCH(request: NextRequest) {
         body.minimumDirectOrderAud !== undefined
           ? Number(body.minimumDirectOrderAud)
           : 20,
+      directDeliveryRadiusKm:
+        body.directDeliveryRadiusKm !== undefined
+          ? Number(body.directDeliveryRadiusKm)
+          : undefined,
       directOrderUrl:
         typeof body.directOrderUrl === "string"
           ? body.directOrderUrl

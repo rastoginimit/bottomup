@@ -230,7 +230,7 @@ export function RecipeVideoCard({
       {/* Body */}
       <div className="flex flex-1 flex-col p-4 sm:p-5 space-y-4">
         {/* Batch Cost & Time Arbitrage Strip */}
-        <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#FAF8F5] p-3 border border-stone-200/90 text-center tabular-nums">
+        <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50/70 p-3 border border-slate-200/80 text-center tabular-nums">
           <div>
             <div className="text-[10px] font-bold uppercase text-stone-500">
               Total Time
@@ -273,7 +273,7 @@ export function RecipeVideoCard({
           </div>
 
           {recipe.australianGrocerTip && (
-            <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs text-stone-700">
+            <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 text-xs text-slate-700">
               <div className="inline-flex items-center gap-1 font-bold text-stone-900 mb-0.5">
                 <Store className="h-3.5 w-3.5 text-emerald-700" />
                 <span>🇦🇺 Aussie Supermarket & Grocer Tip</span>
@@ -288,7 +288,7 @@ export function RecipeVideoCard({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-bold text-stone-800">Serves:</span>
-              <div className="inline-flex rounded-lg border border-stone-200 bg-stone-100 p-0.5 tabular-nums">
+              <div className="inline-flex rounded-lg border border-slate-200/80 bg-slate-100 p-0.5 tabular-nums">
                 {servingOptions.map((srv) => {
                   const active = targetServings === srv;
                   return (
@@ -313,7 +313,7 @@ export function RecipeVideoCard({
             <button
               type="button"
               onClick={handleCopyShoppingList}
-              className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-[#FAF8F5] px-2.5 py-1 text-[11px] font-bold text-stone-800 hover:bg-stone-100 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-50 cursor-pointer"
             >
               {copiedShopping ? (
                 <>
@@ -393,7 +393,7 @@ export function RecipeVideoCard({
                 className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold border transition-colors tabular-nums ${
                   hasUpvotedLocally
                     ? "bg-amber-100 text-amber-950 border-amber-300 cursor-default"
-                    : "bg-[#FAF8F5] text-stone-800 border-stone-300 hover:bg-stone-100 cursor-pointer"
+                    : "bg-white text-slate-800 border-slate-200/90 hover:bg-slate-50 cursor-pointer"
                 }`}
               >
                 <ChefHat className="h-3.5 w-3.5 text-orange-700" />

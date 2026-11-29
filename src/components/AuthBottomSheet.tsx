@@ -242,7 +242,7 @@ export function AuthBottomSheet({
                 className={`flex flex-wrap items-center gap-2 rounded-xl px-3 py-2 text-xs ${
                   isOwner
                     ? "bg-slate-950 text-slate-300 border border-slate-800"
-                    : "bg-[#FAF8F5] text-stone-700 border border-stone-200/80"
+                    : "bg-slate-50/80 text-slate-700 border border-slate-200/80"
                 }`}
               >
                 {isOwner ? (
@@ -323,7 +323,7 @@ export function AuthBottomSheet({
                       className={`flex min-h-11 items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors cursor-pointer disabled:opacity-50 ${
                         isOwner
                           ? "border-slate-800 bg-slate-950 text-slate-200 hover:border-slate-600"
-                          : "border-stone-200 bg-[#FAF8F5] text-stone-900 hover:border-stone-300 hover:bg-stone-100/80"
+                          : "border-slate-200/80 bg-white text-slate-900 hover:border-slate-300 hover:bg-slate-50"
                       }`}
                     >
                       <div className="min-w-0">
@@ -361,7 +361,7 @@ export function AuthBottomSheet({
                   <Zap className="h-3.5 w-3.5 text-amber-500 fill-amber-500" />
                   Instant Demo Accounts
                 </span>
-                <span className="rounded-md bg-stone-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-stone-700 border border-stone-200">
+                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 border border-slate-200">
                   Pass: BottomUp2026!
                 </span>
               </div>
@@ -467,14 +467,14 @@ export function AuthBottomSheet({
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
                   placeholder="e.g. dummy_diner_1 or dummy_restaurant_1"
-                  className="w-full min-h-11 rounded-xl border border-stone-300 bg-[#FAF8F5] px-3.5 py-2.5 text-base sm:text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:outline-2 focus:outline-orange-700"
+                  className="w-full min-h-11 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-2 focus:outline-orange-700"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="auth-password-input"
-                  className="block text-xs font-semibold text-stone-700 mb-1"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
                 >
                   Password
                 </label>
@@ -487,7 +487,7 @@ export function AuthBottomSheet({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="BottomUp2026!"
-                    className="w-full min-h-11 rounded-xl border border-stone-300 bg-[#FAF8F5] pl-3.5 pr-11 py-2.5 text-base sm:text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:outline-2 focus:outline-orange-700"
+                    className="w-full min-h-11 rounded-xl border border-slate-300 bg-white pl-3.5 pr-11 py-2.5 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-2 focus:outline-orange-700"
                   />
                   <button
                     type="button"

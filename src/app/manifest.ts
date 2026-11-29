@@ -8,8 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
       "Australia's dish-level culinary discovery, 0% commission direct ordering & kitchen intelligence across Sydney & Melbourne.",
     start_url: "/",
     display: "standalone",
-    background_color: "#FAF8F5",
-    theme_color: "#1C1917",
+    background_color: "#FFFFFF",
+    theme_color: "#FFFFFF",
     orientation: "portrait-primary",
     icons: [
       {

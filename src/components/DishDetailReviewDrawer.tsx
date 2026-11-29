@@ -68,6 +68,8 @@ interface DishDetailReviewDrawerProps {
   onChangeFulfillmentMode: (mode: FulfillmentMode) => void;
   hasDeliveryPass: boolean;
   onToggleDeliveryPass: () => void;
+  dinerCoords?: { lat: number; lng: number } | null;
+  dinerDistanceKm?: number;
   cartQty: number;
   onAddQtyToCart: (
     menuItemId: string,
@@ -100,6 +102,8 @@ export function DishDetailReviewDrawer({
   onChangeFulfillmentMode,
   hasDeliveryPass,
   onToggleDeliveryPass,
+  dinerCoords,
+  dinerDistanceKm,
   cartQty,
   onAddQtyToCart,
   onSelectDish,
@@ -203,7 +207,8 @@ export function DishDetailReviewDrawer({
       allPartnerListings,
       compareQty,
       fulfillmentMode,
-      hasDeliveryPass
+      hasDeliveryPass,
+      dinerDistanceKm ?? dinerCoords
     );
   }, [
     item,
@@ -212,6 +217,8 @@ export function DishDetailReviewDrawer({
     compareQty,
     fulfillmentMode,
     hasDeliveryPass,
+    dinerDistanceKm,
+    dinerCoords,
   ]);
 
   if (!item || !restaurant) return null;
@@ -258,18 +265,18 @@ export function DishDetailReviewDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-stone-950/60 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex justify-end bg-slate-950/60 backdrop-blur-xs"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="dish-detail-drawer-title"
     >
       <div
-        className="relative flex h-full w-full max-w-2xl flex-col overflow-y-auto bg-[#FAF8F5] shadow-2xl"
+        className="relative flex h-full w-full max-w-2xl flex-col overflow-y-auto bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Visual Banner */}
-        <div className="relative h-44 w-full shrink-0">
+        <div className="relative h-48 w-full shrink-0">
           <DishPlateVisual
             illustration={item.plateIllustration}
             dishName={item.name}
@@ -280,28 +287,33 @@ export function DishDetailReviewDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close dish detail drawer"
-            className="absolute top-4 right-4 rounded-xl bg-stone-950/70 p-2 text-white hover:bg-stone-900 transition-colors cursor-pointer"
+            className="absolute top-4 right-4 rounded-xl bg-slate-950/70 p-2 text-white hover:bg-slate-900 transition-colors cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
 
-          <div className="absolute top-4 left-4">
+          <div className="absolute top-4 left-4 flex flex-wrap items-center gap-2">
             <ParadoxBadge paradox={paradox} />
+            {dinerDistanceKm !== undefined && (
+              <span className="rounded-full bg-white/95 backdrop-blur-xs px-2.5 py-1 text-xs font-extrabold text-slate-900 border border-slate-200 shadow-2xs tabular-nums">
+                📍 {dinerDistanceKm.toFixed(1)} km
+              </span>
+            )}
           </div>
 
-          <div className="absolute bottom-3 right-4 rounded-full bg-white/95 px-3 py-1 text-sm font-extrabold text-stone-900 shadow-xs tabular-nums">
+          <div className="absolute bottom-3 right-4 rounded-full bg-white/95 px-3 py-1 text-sm font-extrabold text-slate-900 shadow-xs tabular-nums">
             Base {formatAud(item.basePriceAud)} AUD
           </div>
         </div>
 
         {/* Summary Header */}
-        <div className="px-5 pt-5 pb-3 sm:px-7 space-y-4 bg-[#FAF8F5]">
+        <div className="px-5 pt-5 pb-3 sm:px-7 space-y-4 bg-white">
           <div className="flex flex-wrap items-center justify-between gap-2">
             {returnVenue ? (
               <button
                 type="button"
                 onClick={onBackToVenue}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-bold text-stone-800 hover:bg-stone-100 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
               >
                 <ArrowLeft className="h-3.5 w-3.5 text-orange-700" />
                 <span>← Back to {returnVenue.name} Menu</span>
@@ -313,7 +325,7 @@ export function DishDetailReviewDrawer({
             <button
               type="button"
               onClick={() => onOpenQuickRate(item, restaurant)}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-stone-900 px-3.5 py-1.5 text-xs font-extrabold text-white shadow-2xs hover:bg-orange-800 transition-colors cursor-pointer"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-slate-900 px-3.5 py-1.5 text-xs font-extrabold text-white shadow-2xs hover:bg-orange-700 transition-colors cursor-pointer"
             >
               <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
               <span>★ Rate This Dish</span>
@@ -321,12 +333,12 @@ export function DishDetailReviewDrawer({
           </div>
 
           <div>
-            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-orange-800">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-orange-700">
               <span>{item.canonicalDishName}</span>
               <span>·</span>
               <span>{item.category}</span>
               {item.spiceLevel > 0 && (
-                <span className="inline-flex items-center gap-0.5 text-orange-700">
+                <span className="inline-flex items-center gap-0.5 text-orange-600">
                   ·{" "}
                   {Array.from({ length: item.spiceLevel }).map((_, i) => (
                     <Flame
@@ -340,46 +352,63 @@ export function DishDetailReviewDrawer({
 
             <h2
               id="dish-detail-drawer-title"
-              className="mt-1 font-editorial text-2xl font-bold text-stone-900 sm:text-3xl"
+              className="mt-1 font-editorial text-2xl font-bold text-slate-900 sm:text-3xl"
             >
               {item.name}
             </h2>
 
-            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => {
                   onClose();
                   onInspectVenue(restaurant);
                 }}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-800 hover:text-orange-800 cursor-pointer"
+                className="inline-flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-800 hover:text-orange-700 cursor-pointer"
               >
-                <Store className="h-3.5 w-3.5 text-stone-500" />
+                <Store className="h-3.5 w-3.5 text-slate-500" />
                 <span>{restaurant.name}</span>
-                <span className="text-stone-500">
+                <span className="text-slate-500">
                   ({restaurant.suburb}, {restaurant.city})
                 </span>
+                {dinerDistanceKm !== undefined && (
+                  <span className="font-bold text-slate-700 tabular-nums">
+                    · 📍 {dinerDistanceKm.toFixed(1)} km
+                  </span>
+                )}
                 <span className="text-orange-700 underline">Full Menu →</span>
               </button>
 
-              <span className="text-xs font-extrabold text-stone-900 tabular-nums">
-                Dish {item.dishRating.toFixed(1)}★ vs Venue{" "}
-                {restaurant.venueRating.toFixed(1)}★ ({paradox.shortDeltaText})
-              </span>
+              <div className="flex items-center gap-1.5 tabular-nums">
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-xs font-extrabold border ${
+                    item.dishRating >= 4.5
+                      ? "bg-amber-50 border-amber-300 text-slate-900"
+                      : item.dishRating < 3.8
+                      ? "bg-rose-50 border-rose-200 text-rose-900"
+                      : "bg-slate-100 border-slate-200 text-slate-900"
+                  }`}
+                >
+                  🍽️ Dish {item.dishRating.toFixed(1)}★ ({item.reviewCount})
+                </span>
+                <span className="rounded-full bg-slate-50 border border-slate-200/90 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                  🏪 Venue {restaurant.venueRating.toFixed(1)}★
+                </span>
+              </div>
             </div>
 
-            <p className="mt-2.5 text-xs leading-relaxed text-stone-600">
+            <p className="mt-2.5 text-xs leading-relaxed text-slate-600">
               {item.description}
             </p>
           </div>
         </div>
 
-        {/* Sticky 3-Tab Switcher preventing scroll fatigue */}
-        <div className="sticky top-0 z-20 border-y border-stone-200 bg-[#FAF8F5]/95 px-5 py-2.5 backdrop-blur-md sm:px-7">
+        {/* Sticky 3-Tab Switcher */}
+        <div className="sticky top-0 z-20 border-y border-slate-200/80 bg-white/95 px-5 py-2.5 backdrop-blur-md sm:px-7">
           <div
             role="tablist"
             aria-label="Dish inspector sections"
-            className="grid grid-cols-3 gap-1 rounded-xl border border-stone-200 bg-stone-200/70 p-1 tabular-nums"
+            className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200/80 bg-slate-100 p-1 tabular-nums"
           >
             <button
               type="button"
@@ -388,8 +417,8 @@ export function DishDetailReviewDrawer({
               onClick={() => setActiveTab("order")}
               className={`rounded-lg px-2.5 py-2 text-xs font-bold transition-all cursor-pointer ${
                 activeTab === "order"
-                  ? "bg-stone-900 text-white shadow-2xs"
-                  : "text-stone-700 hover:text-stone-900"
+                  ? "bg-slate-900 text-white shadow-2xs"
+                  : "text-slate-700 hover:text-slate-900"
               }`}
             >
               🛵 Order & Prices
@@ -402,8 +431,8 @@ export function DishDetailReviewDrawer({
               onClick={() => setActiveTab("cook")}
               className={`rounded-lg px-2.5 py-2 text-xs font-bold transition-all cursor-pointer ${
                 activeTab === "cook"
-                  ? "bg-stone-900 text-white shadow-2xs"
-                  : "text-stone-700 hover:text-stone-900"
+                  ? "bg-slate-900 text-white shadow-2xs"
+                  : "text-slate-700 hover:text-slate-900"
               }`}
             >
               🎬 Cook vs Order ({matchingRecipes.length})
@@ -416,8 +445,8 @@ export function DishDetailReviewDrawer({
               onClick={() => setActiveTab("reviews")}
               className={`rounded-lg px-2.5 py-2 text-xs font-bold transition-all cursor-pointer ${
                 activeTab === "reviews"
-                  ? "bg-stone-900 text-white shadow-2xs"
-                  : "text-stone-700 hover:text-stone-900"
+                  ? "bg-slate-900 text-white shadow-2xs"
+                  : "text-slate-700 hover:text-slate-900"
               }`}
             >
               ⭐ Reviews ({itemReviews.length})
@@ -530,29 +559,29 @@ export function DishDetailReviewDrawer({
             <>
               <section
                 aria-label="Compare Delivery and Direct Prices"
-                className="rounded-2xl border border-stone-300 bg-white p-5 shadow-xs space-y-4"
+                className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs space-y-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-800">
                       Transparent Price Comparison · AUD $
                     </span>
-                    <h3 className="font-editorial text-lg font-bold text-stone-900">
+                    <h3 className="font-editorial text-lg font-bold text-slate-900">
                       Compare Delivery & Direct Prices
                     </h3>
                   </div>
 
                   {/* Delivery vs Pickup + Quantity Stepper */}
                   <div className="flex items-center gap-2">
-                    <div className="inline-flex rounded-xl border border-stone-200 bg-stone-100 p-0.5">
+                    <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5">
                       <button
                         type="button"
                         onClick={() => onChangeFulfillmentMode("Delivery")}
                         aria-pressed={fulfillmentMode === "Delivery"}
                         className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
                           fulfillmentMode === "Delivery"
-                            ? "bg-stone-900 text-white"
-                            : "text-stone-600 hover:text-stone-900"
+                            ? "bg-slate-900 text-white"
+                            : "text-slate-600 hover:text-slate-900"
                         }`}
                       >
                         <Bike className="h-3 w-3" />
@@ -564,8 +593,8 @@ export function DishDetailReviewDrawer({
                         aria-pressed={fulfillmentMode === "Pickup"}
                         className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
                           fulfillmentMode === "Pickup"
-                            ? "bg-stone-900 text-white"
-                            : "text-stone-600 hover:text-stone-900"
+                            ? "bg-slate-900 text-white"
+                            : "text-slate-600 hover:text-slate-900"
                         }`}
                       >
                         <Footprints className="h-3 w-3" />
@@ -573,23 +602,23 @@ export function DishDetailReviewDrawer({
                       </button>
                     </div>
 
-                    <div className="inline-flex items-center rounded-xl border border-stone-300 bg-[#FAF8F5] tabular-nums">
+                    <div className="inline-flex items-center rounded-xl border border-slate-200/90 bg-white tabular-nums">
                       <button
                         type="button"
                         onClick={() => setCompareQty(compareQty - 1)}
                         aria-label="Decrease comparison quantity"
-                        className="p-1.5 text-stone-700 hover:text-orange-800 cursor-pointer"
+                        className="p-1.5 text-slate-700 hover:text-orange-700 cursor-pointer"
                       >
                         <Minus className="h-3.5 w-3.5" />
                       </button>
-                      <span className="px-2 text-xs font-extrabold text-stone-900">
+                      <span className="px-2 text-xs font-extrabold text-slate-900">
                         Qty {compareQty}
                       </span>
                       <button
                         type="button"
                         onClick={() => setCompareQty(compareQty + 1)}
                         aria-label="Increase comparison quantity"
-                        className="p-1.5 text-stone-700 hover:text-orange-800 cursor-pointer"
+                        className="p-1.5 text-slate-700 hover:text-orange-700 cursor-pointer"
                       >
                         <Plus className="h-3.5 w-3.5" />
                       </button>
@@ -599,8 +628,8 @@ export function DishDetailReviewDrawer({
 
                 {/* Uber One / DashPass Toggle */}
                 {fulfillmentMode === "Delivery" && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#FAF8F5] px-3 py-2 border border-stone-200">
-                    <span className="text-[11px] text-stone-600">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50/80 px-3 py-2 border border-slate-200/80">
+                    <span className="text-[11px] text-slate-600">
                       Test membership economics ($0 app delivery fee):
                     </span>
                     <button
@@ -609,8 +638,8 @@ export function DishDetailReviewDrawer({
                       aria-pressed={hasDeliveryPass}
                       className={`rounded-full px-2.5 py-1 text-[11px] font-bold border transition-colors cursor-pointer ${
                         hasDeliveryPass
-                          ? "bg-amber-400 text-stone-950 border-amber-500"
-                          : "bg-white text-stone-700 border-stone-300 hover:bg-stone-100"
+                          ? "bg-amber-400 text-slate-950 border-amber-500"
+                          : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
                       }`}
                     >
                       {hasDeliveryPass ? "✓" : "○"} Uber One / DashPass ($0
@@ -623,17 +652,36 @@ export function DishDetailReviewDrawer({
                 <div className="space-y-2.5">
                   {partnerComparisonOptions.map((opt) => {
                     if (!opt.available) {
+                      const isOutOfDeliveryZone =
+                        opt.isZeroCommission &&
+                        restaurant.directOrderAvailable &&
+                        fulfillmentMode === "Delivery";
                       return (
                         <div
                           key={opt.platform}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-stone-300 bg-stone-50 px-4 py-3 text-xs text-stone-500"
+                          className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed px-4 py-3 text-xs ${
+                            isOutOfDeliveryZone
+                              ? "border-amber-300 bg-amber-50/70 text-amber-950"
+                              : "border-slate-300 bg-slate-50 text-slate-500"
+                          }`}
                         >
-                          <span className="font-bold text-stone-700">
-                            Restaurant Direct (0% Commission)
-                          </span>
-                          <span className="rounded-full bg-stone-200/80 px-2.5 py-0.5 text-[11px] font-semibold text-stone-700">
-                            {opt.unavailableReason}
-                          </span>
+                          <div className="space-y-0.5 min-w-0 flex-1">
+                            <div className="font-bold text-slate-800">
+                              BottomUp Direct (0% Commission)
+                            </div>
+                            <div className="text-[11px] font-semibold">
+                              {opt.unavailableReason}
+                            </div>
+                          </div>
+                          {isOutOfDeliveryZone && (
+                            <button
+                              type="button"
+                              onClick={() => onChangeFulfillmentMode("Pickup")}
+                              className="shrink-0 rounded-lg bg-emerald-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-800 cursor-pointer"
+                            >
+                              Switch to Pickup ($0 Fee)
+                            </button>
+                          )}
                         </div>
                       );
                     }
@@ -648,7 +696,7 @@ export function DishDetailReviewDrawer({
                         className={`rounded-xl border p-3.5 transition-all tabular-nums ${
                           opt.isCheapest
                             ? "border-emerald-400 bg-emerald-50/55 shadow-2xs"
-                            : "border-stone-200 bg-[#FAF8F5]/70"
+                            : "border-slate-200/80 bg-white"
                         }`}
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -720,7 +768,7 @@ export function DishDetailReviewDrawer({
                                 className={`mt-1.5 inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
                                   opt.isZeroCommission
                                     ? "bg-emerald-100/90 text-emerald-950 border border-emerald-300/80"
-                                    : "bg-stone-100 text-stone-600"
+                                    : "bg-slate-100 text-slate-600"
                                 }`}
                               >
                                 <Tag className="h-3 w-3 shrink-0" />
@@ -731,10 +779,10 @@ export function DishDetailReviewDrawer({
 
                           <div className="flex items-center gap-3 ml-auto">
                             <div className="text-right">
-                              <div className="text-base font-extrabold text-stone-900">
+                              <div className="text-base font-extrabold text-slate-900">
                                 {formatAud(opt.totalLandedAud)}
                               </div>
-                              <div className="text-[10px] text-stone-500">
+                              <div className="text-[10px] text-slate-500">
                                 ~{opt.estimatedEtaMinutes} mins
                               </div>
                             </div>
@@ -754,7 +802,7 @@ export function DishDetailReviewDrawer({
                                 href={safeDeepLinkUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-[11px] font-bold text-stone-800 hover:bg-stone-100"
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2.5 py-2 text-[11px] font-bold text-slate-800 hover:bg-slate-50"
                               >
                                 <span>Order on {opt.platform}</span>
                                 <ExternalLink className="h-3 w-3" />
@@ -768,8 +816,8 @@ export function DishDetailReviewDrawer({
                 </div>
 
                 {/* Add to Smart Cart Bar */}
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-3">
-                  <span className="text-xs text-stone-600 tabular-nums">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+                  <span className="text-xs text-slate-600 tabular-nums">
                     {cartQty > 0
                       ? `Currently ${cartQty} in your Smart Cart`
                       : "Combine dishes across venues in Smart Cart to optimize fees"}
@@ -778,7 +826,7 @@ export function DishDetailReviewDrawer({
                   <button
                     type="button"
                     onClick={() => onAddQtyToCart(item.id, compareQty, true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-orange-800 transition-colors cursor-pointer tabular-nums"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-orange-700 transition-colors cursor-pointer tabular-nums"
                   >
                     <ShoppingBag className="h-3.5 w-3.5 text-amber-300" />
                     <span>
@@ -791,15 +839,15 @@ export function DishDetailReviewDrawer({
 
               {/* 5km Local Peer Benchmark */}
               {benchmark5km && benchmark5km.peerCount > 1 && (
-                <section className="rounded-2xl border border-stone-200 bg-white p-4">
+                <section className="rounded-2xl border border-slate-200/80 bg-white p-4">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-stone-700">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-700">
                       <Compass className="h-4 w-4 text-orange-700" />
                       <span>
                         5km {restaurant.city} {item.canonicalDishName} Benchmark
                       </span>
                     </div>
-                    <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-[11px] font-bold text-stone-800 tabular-nums">
+                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-800 tabular-nums">
                       Ranked #{benchmark5km.targetRank} of{" "}
                       {benchmark5km.peerCount}
                     </span>
@@ -816,7 +864,7 @@ export function DishDetailReviewDrawer({
                           className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
                             isCurrent
                               ? "bg-amber-50 border border-amber-300 font-semibold"
-                              : "hover:bg-stone-50 border border-transparent"
+                              : "hover:bg-slate-50 border border-transparent"
                           }`}
                         >
                           <div className="min-w-0">
@@ -1067,7 +1115,7 @@ export function DishDetailReviewDrawer({
                               </span>
                             </div>
                             <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500">
-                              <span className="inline-flex items-center gap-1 rounded-md bg-stone-100 px-1.5 py-0.5 font-medium text-stone-700">
+                              <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
                                 <MapPin className="h-2.5 w-2.5" />
                                 {rev.orderedVia}
                               </span>
@@ -1126,7 +1174,7 @@ export function DishDetailReviewDrawer({
                         {rev.selectedTags.map((tag) => (
                           <span
                             key={tag}
-                            className="rounded-md bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-700"
+                            className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-700"
                           >
                             “{tag}”
                           </span>

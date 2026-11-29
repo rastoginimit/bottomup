@@ -2,6 +2,20 @@ export type AustralianCity = "Sydney" | "Melbourne";
 export type CityFilter = "All Australia" | AustralianCity;
 export type AustralianState = "NSW" | "VIC";
 
+export interface DinerCoords {
+  lat: number;
+  lng: number;
+  label: string;
+  source: "gps" | "preset";
+}
+
+export interface DinerLocationState {
+  mode: "all" | "city" | "nearby";
+  city: "All" | "Sydney" | "Melbourne";
+  coords: DinerCoords | null;
+  radiusKm: number;
+}
+
 export type UserRole = "diner" | "restaurant_owner";
 
 export interface PublicSessionUser {
@@ -112,11 +126,13 @@ export interface Restaurant {
   venueReviewCount: number;
   priceTier: 1 | 2 | 3 | 4;
   heroGradient: string;
+  heroImageUrl?: string;
   signatureStory: string;
   directOrderAvailable: boolean;
   prepTimeMinutes: number;
   minimumDirectOrderAud: number;
   directDeliveryFlatFeeAud: number;
+  directDeliveryRadiusKm: number;
   directOrderUrl?: string;
   directPromoNote?: string;
   abn: string;
@@ -142,6 +158,7 @@ export interface MenuItem {
   topSentimentTags: string[];
   constructiveTags: string[];
   isAvailable: boolean;
+  isFeatured?: boolean;
   prepTimeMinutes: number;
   plateIllustration: PlateIllustration;
   imageUrl?: string;
@@ -417,6 +434,7 @@ export interface UpdateDirectConfigInput {
   directOrderAvailable: boolean;
   directDeliveryFlatFeeAud: number;
   minimumDirectOrderAud: number;
+  directDeliveryRadiusKm?: number;
   directOrderUrl?: string;
   directPromoNote?: string;
 }

@@ -107,6 +107,9 @@ function DirectConfigForm({
   const [minimumDirectOrderAud, setMinimumDirectOrderAud] = useState<string>(
     venue.minimumDirectOrderAud.toFixed(0)
   );
+  const [directDeliveryRadiusKm, setDirectDeliveryRadiusKm] = useState<string>(
+    String(venue.directDeliveryRadiusKm ?? 10)
+  );
   const [directOrderUrl, setDirectOrderUrl] = useState<string>(
     venue.directOrderUrl ?? `https://direct.bottomup.com.au/${venue.slug}`
   );
@@ -135,6 +138,7 @@ function DirectConfigForm({
           directOrderAvailable,
           directDeliveryFlatFeeAud: Number(directDeliveryFlatFeeAud),
           minimumDirectOrderAud: Number(minimumDirectOrderAud),
+          directDeliveryRadiusKm: Number(directDeliveryRadiusKm),
           directOrderUrl,
           directPromoNote,
         }),
@@ -190,7 +194,7 @@ function DirectConfigForm({
         </button>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-3">
         <div>
           <label
             htmlFor="direct-flat-fee"
@@ -225,6 +229,25 @@ function DirectConfigForm({
             step={1}
             value={minimumDirectOrderAud}
             onChange={(e) => setMinimumDirectOrderAud(e.target.value)}
+            className="w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-base sm:text-sm font-bold text-white tabular-nums focus:outline-2 focus:outline-emerald-400"
+          />
+        </div>
+
+        <div>
+          <label
+            htmlFor="direct-delivery-radius-km"
+            className="block text-xs font-semibold text-slate-300 mb-1"
+          >
+            Max Direct Delivery Radius (km)
+          </label>
+          <input
+            id="direct-delivery-radius-km"
+            type="number"
+            min={1}
+            max={30}
+            step={0.5}
+            value={directDeliveryRadiusKm}
+            onChange={(e) => setDirectDeliveryRadiusKm(e.target.value)}
             className="w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-base sm:text-sm font-bold text-white tabular-nums focus:outline-2 focus:outline-emerald-400"
           />
         </div>
@@ -780,7 +803,7 @@ export function B2BOwnerPortal({
             }`}
           >
             {venue.directOrderAvailable
-              ? `0% Direct ON ($${venue.directDeliveryFlatFeeAud.toFixed(2)})`
+              ? `0% Direct ON ($${venue.directDeliveryFlatFeeAud.toFixed(2)} · ≤${venue.directDeliveryRadiusKm ?? 10}km)`
               : "0% Direct OFF"}
           </span>
         </div>

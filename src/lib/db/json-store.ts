@@ -1,12 +1,20 @@
 import "server-only";
 import { promises as fs } from "fs";
 import path from "path";
-import { createSeedDatabase, SEED_APP_USERS } from "@/lib/db/seed";
-import { AppUser, BottomUpDatabase } from "@/types/domain";
+import {
+  createSeedDatabase,
+  SEED_APP_USERS,
+  SEED_MENU_ITEMS,
+  SEED_RESTAURANTS,
+} from "@/lib/db/seed";
+import { AppUser, BottomUpDatabase, MenuItem, Restaurant } from "@/types/domain";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 const DB_FILE_PATH = path.join(DATA_DIR, "db.json");
-const CURRENT_SCHEMA_VERSION = 5;
+const CURRENT_SCHEMA_VERSION = 6;
+
+const SEED_RESTAURANT_MAP = new Map(SEED_RESTAURANTS.map((r) => [r.id, r]));
+const SEED_MENU_ITEM_MAP = new Map(SEED_MENU_ITEMS.map((m) => [m.id, m]));
 
 let memoryFallbackStore: BottomUpDatabase | null = null;
 let writeQueue: Promise<void> = Promise.resolve();
@@ -26,6 +34,46 @@ function mergeSeedUsersNonDestructively(existingUsers: unknown): AppUser[] {
   return [...validExisting, ...missingSeeds];
 }
 
+function backfillRestaurantsNonDestructively(
+  existingRestaurants: Partial<Restaurant>[]
+): Restaurant[] {
+  return existingRestaurants.map((r) => {
+    const seedR = r.id ? SEED_RESTAURANT_MAP.get(r.id) : undefined;
+    const rawRadius = r.directDeliveryRadiusKm;
+    const directDeliveryRadiusKm =
+      typeof rawRadius === "number" &&
+      Number.isFinite(rawRadius) &&
+      rawRadius >= 1 &&
+      rawRadius <= 30
+        ? rawRadius
+        : seedR?.directDeliveryRadiusKm ?? 10;
+
+    return {
+      ...(seedR ?? ({} as Restaurant)),
+      ...(r as Restaurant),
+      heroImageUrl: r.heroImageUrl || seedR?.heroImageUrl,
+      directDeliveryRadiusKm,
+    };
+  });
+}
+
+function backfillMenuItemsNonDestructively(
+  existingItems: Partial<MenuItem>[]
+): MenuItem[] {
+  return existingItems.map((m) => {
+    const seedM = m.id ? SEED_MENU_ITEM_MAP.get(m.id) : undefined;
+    return {
+      ...(seedM ?? ({} as MenuItem)),
+      ...(m as MenuItem),
+      imageUrl: m.imageUrl || seedM?.imageUrl,
+      isFeatured:
+        m.isFeatured !== undefined
+          ? Boolean(m.isFeatured)
+          : Boolean(seedM?.isFeatured),
+    };
+  });
+}
+
 export async function readLocalJsonDb(): Promise<BottomUpDatabase> {
   try {
     const raw = await fs.readFile(DB_FILE_PATH, "utf-8");
@@ -36,24 +84,32 @@ export async function readLocalJsonDb(): Promise<BottomUpDatabase> {
       Array.isArray(parsed.menuItems) &&
       Array.isArray(parsed.dishReviews)
     ) {
-      if (
+      const allPhotosAndRadiiPresent =
         parsed.schemaVersion === CURRENT_SCHEMA_VERSION &&
         Array.isArray(parsed.appUsers) &&
-        parsed.appUsers.length >= SEED_APP_USERS.length
-      ) {
+        parsed.appUsers.length >= SEED_APP_USERS.length &&
+        parsed.restaurants.every(
+          (r) =>
+            Boolean(r.heroImageUrl) &&
+            typeof r.directDeliveryRadiusKm === "number"
+        ) &&
+        parsed.menuItems.every((m) => Boolean(m.imageUrl));
+
+      if (allPhotosAndRadiiPresent) {
         const currentDb = parsed as BottomUpDatabase;
         memoryFallbackStore = currentDb;
         return currentDb;
       }
 
-      // Non-destructive in-place schema upgrade (e.g., v4 -> v5):
-      // Preserves all existing restaurants, menu items, dish reviews, recipes, alerts, campaigns & orders.
+      // Non-destructive in-place schema upgrade (e.g., v5 -> v6):
+      // Preserves all existing user-added dish reviews, recipes, alerts, campaigns, direct orders,
+      // and owner config changes while backfilling heroImageUrl, directDeliveryRadiusKm, isFeatured, and imageUrl.
       const fallbackSeed = createSeedDatabase();
       const upgraded: BottomUpDatabase = {
         schemaVersion: CURRENT_SCHEMA_VERSION,
         appUsers: mergeSeedUsersNonDestructively(parsed.appUsers),
-        restaurants: parsed.restaurants,
-        menuItems: parsed.menuItems,
+        restaurants: backfillRestaurantsNonDestructively(parsed.restaurants),
+        menuItems: backfillMenuItemsNonDestructively(parsed.menuItems),
         dishReviews: parsed.dishReviews.map((rev) => ({
           ...rev,
           reviewerUserId: rev.reviewerUserId ?? null,

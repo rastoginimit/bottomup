@@ -37,7 +37,7 @@ export function BottomSheet({
 
   return (
     <div
-      className={`fixed inset-0 ${zIndexClass} flex items-end justify-center bg-stone-950/65 backdrop-blur-xs sm:items-center sm:p-4`}
+      className={`fixed inset-0 ${zIndexClass} flex items-end justify-center bg-slate-950/60 backdrop-blur-xs sm:items-center sm:p-4`}
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -47,7 +47,7 @@ export function BottomSheet({
         className={`relative flex max-h-[90dvh] w-full ${maxWidthClass} flex-col overflow-hidden rounded-t-3xl border shadow-2xl sm:rounded-3xl ${
           darkTheme
             ? "border-slate-800 bg-slate-950 text-slate-100"
-            : "border-stone-200 bg-[#FAF8F5] text-stone-900"
+            : "border-slate-200/80 bg-white text-slate-900"
         }`}
         onClick={(e) => e.stopPropagation()}
       >
@@ -55,7 +55,7 @@ export function BottomSheet({
         <div className="flex justify-center pt-2.5 pb-1 sm:hidden">
           <div
             className={`h-1.5 w-10 rounded-full ${
-              darkTheme ? "bg-slate-700" : "bg-stone-300"
+              darkTheme ? "bg-slate-700" : "bg-slate-300"
             }`}
           />
         </div>
@@ -65,7 +65,7 @@ export function BottomSheet({
           className={`flex items-start justify-between gap-3 border-b px-5 py-3.5 ${
             darkTheme
               ? "border-slate-800 bg-slate-950"
-              : "border-stone-200/90 bg-white"
+              : "border-slate-200/80 bg-white"
           }`}
         >
           <div className="min-w-0">
@@ -75,7 +75,7 @@ export function BottomSheet({
             {subtitle && (
               <p
                 className={`mt-0.5 text-xs ${
-                  darkTheme ? "text-slate-400" : "text-stone-500"
+                  darkTheme ? "text-slate-400" : "text-slate-500"
                 }`}
               >
                 {subtitle}
@@ -90,7 +90,7 @@ export function BottomSheet({
             className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
               darkTheme
                 ? "bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white"
-                : "bg-stone-100 text-stone-600 hover:bg-stone-200 hover:text-stone-900"
+                : "bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900"
             }`}
           >
             <X className="h-4 w-4" />

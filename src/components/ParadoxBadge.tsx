@@ -48,7 +48,7 @@ export function ParadoxBadge({ paradox, size = "md" }: ParadoxBadgeProps) {
   return (
     <span
       title={paradox.explanation}
-      className={`inline-flex items-center gap-1 rounded-full font-medium tabular-nums bg-stone-100 text-stone-700 border border-stone-300 ${sizeClasses}`}
+      className={`inline-flex items-center gap-1 rounded-full font-medium tabular-nums bg-slate-100 text-slate-700 border border-slate-200 ${sizeClasses}`}
     >
       {paradox.badgeLabel}
     </span>

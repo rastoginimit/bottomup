@@ -1,5 +1,5 @@
-import { roundToCents } from "@/lib/domain-math";
-import {
+import { haversineDistanceKm, roundToCents } from "@/lib/domain-math";
+import type {
   CartItem,
   CartLegLineItem,
   DishPartnerComparisonOption,
@@ -20,6 +20,35 @@ export const ALL_PLATFORMS: PartnerPlatform[] = [
   "Menulog",
 ];
 
+export type DinerLocationInput =
+  | { lat: number; lng: number }
+  | number
+  | null
+  | undefined;
+
+export function resolveVenueDistanceKm(
+  restaurant: Restaurant,
+  dinerLocation?: DinerLocationInput
+): number | null {
+  if (typeof dinerLocation === "number" && Number.isFinite(dinerLocation)) {
+    return dinerLocation;
+  }
+  if (
+    dinerLocation &&
+    typeof dinerLocation === "object" &&
+    Number.isFinite(dinerLocation.lat) &&
+    Number.isFinite(dinerLocation.lng)
+  ) {
+    return haversineDistanceKm(
+      dinerLocation.lat,
+      dinerLocation.lng,
+      restaurant.lat,
+      restaurant.lng
+    );
+  }
+  return null;
+}
+
 /**
  * Side-by-side landed AUD cost comparison for `quantity` units of a single dish
  * across Restaurant Direct (0% Commission), UberEats, DoorDash, and Menulog.
@@ -30,9 +59,12 @@ export function compareDishAcrossPartners(
   allPartnerListings: PartnerListing[],
   quantity: number,
   fulfillmentMode: FulfillmentMode,
-  hasDeliveryPass = false
+  hasDeliveryPass = false,
+  dinerLocation?: DinerLocationInput
 ): DishPartnerComparisonOption[] {
   const safeQty = Math.max(1, Math.min(10, Math.floor(quantity)));
+  const distanceKm = resolveVenueDistanceKm(restaurant, dinerLocation);
+  const maxDirectRadiusKm = restaurant.directDeliveryRadiusKm ?? 10;
   const itemListings = allPartnerListings.filter(
     (l) => l.menuItemId === item.id
   );
@@ -64,6 +96,40 @@ export function compareDishAcrossPartners(
         estimatedEtaMinutes: restaurant.prepTimeMinutes,
         deepLinkUrl: "",
         promoNote: "Direct Ordering Not Enabled by Venue",
+        isCheapest: false,
+        isFastest: false,
+        isZeroCommission: true,
+      } satisfies DishPartnerComparisonOption;
+    }
+
+    if (
+      isDirect &&
+      fulfillmentMode === "Delivery" &&
+      distanceKm !== null &&
+      distanceKm > maxDirectRadiusKm
+    ) {
+      const outOfZoneReason = `Outside ${maxDirectRadiusKm}km venue delivery zone (${distanceKm.toFixed(
+        1
+      )}km away) — Switch to Pickup or Partner App`;
+      return {
+        platform,
+        available: false,
+        unavailableReason: outOfZoneReason,
+        quantity: safeQty,
+        baseUnitPriceAud: item.basePriceAud,
+        unitListedPriceAud: item.basePriceAud,
+        markupPctVsBase: 0,
+        subtotalAud: roundToCents(item.basePriceAud * safeQty),
+        serviceFeePct: 0,
+        serviceFeeAud: 0,
+        deliveryFeeAud: 0,
+        smallOrderFeeAud: 0,
+        minBasketAud: restaurant.minimumDirectOrderAud,
+        totalLandedAud: 0,
+        savingsVsHighestAud: 0,
+        estimatedEtaMinutes: restaurant.prepTimeMinutes,
+        deepLinkUrl: "",
+        promoNote: outOfZoneReason,
         isCheapest: false,
         isFastest: false,
         isZeroCommission: true,
@@ -203,7 +269,8 @@ export function compareDishAcrossPartners(
 export function getDishCardPriceSummary(
   item: MenuItem,
   restaurant: Restaurant,
-  allPartnerListings: PartnerListing[]
+  allPartnerListings: PartnerListing[],
+  dinerLocation?: DinerLocationInput
 ): {
   hasDirect: boolean;
   pillText: string;
@@ -216,7 +283,9 @@ export function getDishCardPriceSummary(
     restaurant,
     allPartnerListings,
     1,
-    "Delivery"
+    "Delivery",
+    false,
+    dinerLocation
   ).filter((o) => o.available);
 
   const appOptions = deliveryOptions.filter(
@@ -235,15 +304,19 @@ export function getDishCardPriceSummary(
     const directOpt = deliveryOptions.find(
       (o) => o.platform === "BottomUp Direct"
     );
-    const directDeliveryAud = directOpt?.totalLandedAud ?? item.basePriceAud;
+    const directDeliveryAud = directOpt?.totalLandedAud ?? minAppTotalAud;
     const savingsAud = roundToCents(
       Math.max(0, maxAppTotalAud - item.basePriceAud)
     );
     return {
-      hasDirect: true,
-      pillText: `Direct $${item.basePriceAud.toFixed(
-        2
-      )} · Apps up to $${maxAppTotalAud.toFixed(2)}`,
+      hasDirect: Boolean(directOpt),
+      pillText: directOpt
+        ? `Direct $${item.basePriceAud.toFixed(
+            2
+          )} · Apps up to $${maxAppTotalAud.toFixed(2)}`
+        : `Direct Pickup $${item.basePriceAud.toFixed(
+            2
+          )} · Apps $${minAppTotalAud.toFixed(2)}–$${maxAppTotalAud.toFixed(2)}`,
       maxAppTotalAud,
       lowestTotalAud: directDeliveryAud,
       savingsAud,
@@ -266,6 +339,7 @@ export function getDishCardPriceSummary(
  * - Delivery fee charged ONCE per restaurant (never multiplied per dish!)
  * - Service fee % & minBasketAud / smallOrderFeeAud evaluated against the
  *   combined restaurant item subtotal!
+ * - Enforces restaurant.directDeliveryRadiusKm when fulfillmentMode === "Delivery"
  */
 export function computeVenuePlatformLeg(
   restaurant: Restaurant,
@@ -274,11 +348,19 @@ export function computeVenuePlatformLeg(
   venuePartnerListings: PartnerListing[],
   platform: PartnerPlatform,
   fulfillmentMode: FulfillmentMode,
-  hasDeliveryPass = false
+  hasDeliveryPass = false,
+  dinerLocation?: DinerLocationInput
 ): VenuePlatformLeg | null {
   const isDirect = platform === "BottomUp Direct";
   if (isDirect && !restaurant.directOrderAvailable) {
     return null;
+  }
+  if (isDirect && fulfillmentMode === "Delivery") {
+    const distanceKm = resolveVenueDistanceKm(restaurant, dinerLocation);
+    const maxDirectRadiusKm = restaurant.directDeliveryRadiusKm ?? 10;
+    if (distanceKm !== null && distanceKm > maxDirectRadiusKm) {
+      return null;
+    }
   }
 
   const lines: CartLegLineItem[] = [];
@@ -409,7 +491,8 @@ export function optimizeSmartCart(
   allMenuItems: MenuItem[],
   allPartnerListings: PartnerListing[],
   fulfillmentMode: FulfillmentMode,
-  hasDeliveryPass = false
+  hasDeliveryPass = false,
+  dinerCoords?: { lat: number; lng: number } | null
 ): SmartCartOptimizationResult {
   const validItems = cartItems.filter((c) => c.quantity > 0);
   const menuItemMap = new Map(allMenuItems.map((m) => [m.id, m]));
@@ -469,7 +552,8 @@ export function optimizeSmartCart(
         venueListings,
         platform,
         fulfillmentMode,
-        hasDeliveryPass
+        hasDeliveryPass,
+        dinerCoords
       );
       if (leg) {
         platformMap.set(platform, leg);

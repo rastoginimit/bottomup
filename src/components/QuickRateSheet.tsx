@@ -302,7 +302,7 @@ export function QuickRateSheet({
             </button>
 
             {showDetailedAccordion && (
-              <div className="mt-2.5 space-y-3 text-left rounded-xl bg-[#FAF8F5] p-3 border border-stone-200/80">
+              <div className="mt-2.5 space-y-3 text-left rounded-xl bg-slate-50/70 p-3 border border-slate-200/80">
                 <div className="grid gap-1.5">
                   <SubScoreStarRow
                     label="Taste"
@@ -341,7 +341,7 @@ export function QuickRateSheet({
                           className={`rounded-full px-2.5 py-1 text-[11px] font-semibold border transition-colors cursor-pointer ${
                             active
                               ? "bg-stone-900 text-white border-stone-900"
-                              : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
+                              : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
                           }`}
                         >
                           {ch}
@@ -488,7 +488,7 @@ export function QuickRateSheet({
                     "liam"
                   )
                 }
-                className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-white border border-stone-300 px-3 py-2.5 text-xs font-extrabold text-stone-900 hover:bg-stone-100 transition-colors cursor-pointer disabled:opacity-50"
+                className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-white border border-slate-200/90 px-3 py-2.5 text-xs font-extrabold text-slate-900 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
               >
                 <Zap className="h-3.5 w-3.5 text-orange-600 shrink-0" />
                 <span className="truncate">

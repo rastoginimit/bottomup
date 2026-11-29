@@ -75,9 +75,10 @@ export function DishPlateVisual({
   className = "",
   compact = false,
 }: DishPlateVisualProps) {
-  const [imgFailed, setImgFailed] = useState(false);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const style =
     BACKDROP_STYLES[illustration] ?? BACKDROP_STYLES["street-snacks"];
+  const imgFailed = Boolean(imageUrl && failedUrl === imageUrl);
 
   if (imageUrl && isSafeDishImageUrl(imageUrl) && !imgFailed) {
     return (
@@ -89,8 +90,9 @@ export function DishPlateVisual({
           src={imageUrl}
           alt={dishName}
           loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
+          onError={() => setFailedUrl(imageUrl)}
           className="h-full w-full object-cover"
         />
       </div>

@@ -19,7 +19,11 @@ import {
   resetLocalJsonDb,
   writeLocalJsonDb,
 } from "@/lib/db/json-store";
-import { SEED_APP_USERS } from "@/lib/db/seed";
+import {
+  SEED_APP_USERS,
+  SEED_MENU_ITEMS,
+  SEED_RESTAURANTS,
+} from "@/lib/db/seed";
 import {
   getPublicSupabaseClient,
   getServiceSupabaseClient,
@@ -271,57 +275,74 @@ export async function getDatabaseSnapshot(): Promise<BottomUpDatabase> {
                     createdAt: rv.created_at,
                   }))
                 : localFallback.recipeVideos,
-            restaurants: restaurantsRes.data.map((r) => ({
-              id: r.id,
-              slug: r.slug,
-              name: r.name,
-              suburb: r.suburb,
-              city: r.city,
-              state: r.state,
-              postcode: r.postcode,
-              address: r.address,
-              lat: Number(r.lat),
-              lng: Number(r.lng),
-              cuisineTypes: r.cuisine_types ?? [],
-              venueRating: Number(r.venue_rating),
-              venueReviewCount: Number(r.venue_review_count),
-              priceTier: r.price_tier,
-              heroGradient: r.hero_gradient,
-              signatureStory: r.signature_story,
-              directOrderAvailable: Boolean(r.direct_order_available),
-              prepTimeMinutes: Number(r.prep_time_minutes),
-              minimumDirectOrderAud: Number(r.minimum_direct_order_aud),
-              directDeliveryFlatFeeAud: Number(r.direct_delivery_flat_fee_aud),
-              directOrderUrl: r.direct_order_url ?? undefined,
-              directPromoNote: r.direct_promo_note ?? undefined,
-              abn: r.abn,
-            })),
-            menuItems: itemsRes.data.map((m) => ({
-              id: m.id,
-              restaurantId: m.restaurant_id,
-              canonicalDishSlug: m.canonical_dish_slug,
-              canonicalDishName: m.canonical_dish_name,
-              name: m.name,
-              description: m.description,
-              category: m.category,
-              basePriceAud: Number(m.base_price_aud),
-              dishRating: Number(m.dish_rating),
-              reviewCount: Number(m.review_count),
-              tasteAvg: Number(m.taste_avg),
-              portionAvg: Number(m.portion_avg),
-              valueAvg: Number(m.value_avg),
-              spiceAccuracyAvg: Number(m.spice_accuracy_avg),
-              spiceLevel: m.spice_level,
-              dietaryTags: m.dietary_tags ?? [],
-              topSentimentTags: m.top_sentiment_tags ?? [],
-              constructiveTags: m.constructive_tags ?? [],
-              isAvailable: Boolean(m.is_available),
-              prepTimeMinutes: Number(m.prep_time_minutes),
-              plateIllustration: m.plate_illustration,
-              imageUrl: m.image_url ?? undefined,
-              recipeUpdatedAt: m.recipe_updated_at ?? undefined,
-              recipeUpdateChangelog: m.recipe_update_changelog ?? undefined,
-            })),
+            restaurants: restaurantsRes.data.map((r) => {
+              const seedR = SEED_RESTAURANTS.find((sr) => sr.id === r.id);
+              const rawRadius = r.direct_delivery_radius_km;
+              const directDeliveryRadiusKm =
+                rawRadius !== undefined && rawRadius !== null
+                  ? Number(rawRadius)
+                  : seedR?.directDeliveryRadiusKm ?? 10;
+              return {
+                id: r.id,
+                slug: r.slug,
+                name: r.name,
+                suburb: r.suburb,
+                city: r.city,
+                state: r.state,
+                postcode: r.postcode,
+                address: r.address,
+                lat: Number(r.lat),
+                lng: Number(r.lng),
+                cuisineTypes: r.cuisine_types ?? [],
+                venueRating: Number(r.venue_rating),
+                venueReviewCount: Number(r.venue_review_count),
+                priceTier: r.price_tier,
+                heroGradient: r.hero_gradient,
+                heroImageUrl: r.hero_image_url ?? seedR?.heroImageUrl ?? undefined,
+                signatureStory: r.signature_story,
+                directOrderAvailable: Boolean(r.direct_order_available),
+                prepTimeMinutes: Number(r.prep_time_minutes),
+                minimumDirectOrderAud: Number(r.minimum_direct_order_aud),
+                directDeliveryFlatFeeAud: Number(r.direct_delivery_flat_fee_aud),
+                directDeliveryRadiusKm,
+                directOrderUrl: r.direct_order_url ?? undefined,
+                directPromoNote: r.direct_promo_note ?? undefined,
+                abn: r.abn,
+              };
+            }),
+            menuItems: itemsRes.data.map((m) => {
+              const seedM = SEED_MENU_ITEMS.find((sm) => sm.id === m.id);
+              return {
+                id: m.id,
+                restaurantId: m.restaurant_id,
+                canonicalDishSlug: m.canonical_dish_slug,
+                canonicalDishName: m.canonical_dish_name,
+                name: m.name,
+                description: m.description,
+                category: m.category,
+                basePriceAud: Number(m.base_price_aud),
+                dishRating: Number(m.dish_rating),
+                reviewCount: Number(m.review_count),
+                tasteAvg: Number(m.taste_avg),
+                portionAvg: Number(m.portion_avg),
+                valueAvg: Number(m.value_avg),
+                spiceAccuracyAvg: Number(m.spice_accuracy_avg),
+                spiceLevel: m.spice_level,
+                dietaryTags: m.dietary_tags ?? [],
+                topSentimentTags: m.top_sentiment_tags ?? [],
+                constructiveTags: m.constructive_tags ?? [],
+                isAvailable: Boolean(m.is_available),
+                isFeatured:
+                  m.is_featured !== undefined && m.is_featured !== null
+                    ? Boolean(m.is_featured)
+                    : Boolean(seedM?.isFeatured),
+                prepTimeMinutes: Number(m.prep_time_minutes),
+                plateIllustration: m.plate_illustration,
+                imageUrl: m.image_url ?? seedM?.imageUrl ?? undefined,
+                recipeUpdatedAt: m.recipe_updated_at ?? undefined,
+                recipeUpdateChangelog: m.recipe_update_changelog ?? undefined,
+              };
+            }),
             dishReviews: reviewsRes.data.map((rev) => ({
               id: rev.id,
               menuItemId: rev.menu_item_id,
@@ -1404,6 +1425,18 @@ export async function updateRestaurantDirectConfig(
   const minOrder = roundToCents(rawMinOrder);
 
   const existingVenue = db.restaurants[rIdx];
+  const rawRadius =
+    input.directDeliveryRadiusKm !== undefined
+      ? Number(input.directDeliveryRadiusKm)
+      : existingVenue.directDeliveryRadiusKm ?? 10;
+  if (!Number.isFinite(rawRadius) || rawRadius < 1 || rawRadius > 30) {
+    throw new ValidationError(
+      "Max direct delivery radius must be a valid number between 1 and 30 km.",
+      400
+    );
+  }
+  const directDeliveryRadiusKm = roundToOneDecimal(rawRadius);
+
   const candidateUrl = input.directOrderUrl?.trim()
     ? input.directOrderUrl.trim()
     : `https://direct.bottomup.com.au/${existingVenue.slug}`;
@@ -1428,6 +1461,7 @@ export async function updateRestaurantDirectConfig(
     directOrderAvailable: Boolean(input.directOrderAvailable),
     directDeliveryFlatFeeAud: flatFee,
     minimumDirectOrderAud: minOrder,
+    directDeliveryRadiusKm,
     directOrderUrl: cleanUrl,
     directPromoNote: cleanPromo,
   };
@@ -1484,17 +1518,29 @@ export async function updateRestaurantDirectConfig(
     const serviceSupabase = getServiceSupabaseClient();
     if (serviceSupabase) {
       try {
-        await serviceSupabase
+        const baseUpdate = {
+          direct_order_available: updatedRestaurant.directOrderAvailable,
+          direct_delivery_flat_fee_aud:
+            updatedRestaurant.directDeliveryFlatFeeAud,
+          minimum_direct_order_aud: updatedRestaurant.minimumDirectOrderAud,
+          direct_order_url: updatedRestaurant.directOrderUrl ?? null,
+          direct_promo_note: updatedRestaurant.directPromoNote ?? null,
+        };
+        const { error: updateWithRadiusErr } = await serviceSupabase
           .from("restaurants")
           .update({
-            direct_order_available: updatedRestaurant.directOrderAvailable,
-            direct_delivery_flat_fee_aud:
-              updatedRestaurant.directDeliveryFlatFeeAud,
-            minimum_direct_order_aud: updatedRestaurant.minimumDirectOrderAud,
-            direct_order_url: updatedRestaurant.directOrderUrl ?? null,
-            direct_promo_note: updatedRestaurant.directPromoNote ?? null,
+            ...baseUpdate,
+            direct_delivery_radius_km: updatedRestaurant.directDeliveryRadiusKm,
           })
           .eq("id", updatedRestaurant.id);
+
+        if (updateWithRadiusErr) {
+          // Retry cleanly if migration `003` has not been applied on remote DB yet
+          await serviceSupabase
+            .from("restaurants")
+            .update(baseUpdate)
+            .eq("id", updatedRestaurant.id);
+        }
 
         if (updatedRestaurant.directOrderAvailable) {
           await serviceSupabase.from("partner_listings").upsert(

@@ -16,7 +16,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#1C1917",
+  themeColor: "#FFFFFF",
 };
 
 export const metadata: Metadata = {
@@ -44,7 +44,7 @@ export default function RootLayout({
       lang="en-AU"
       className={`${geistSans.variable} ${geistMono.variable} h-full overflow-x-hidden antialiased`}
     >
-      <body className="min-h-full flex flex-col overflow-x-hidden bg-[#FAF8F5] text-stone-900 selection:bg-orange-200 selection:text-stone-950">
+      <body className="min-h-full flex flex-col overflow-x-hidden bg-white text-slate-900 selection:bg-orange-200 selection:text-slate-950">
         {children}
       </body>
     </html>
