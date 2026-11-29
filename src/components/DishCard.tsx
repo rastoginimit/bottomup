@@ -47,12 +47,23 @@ export function DishCard({
     restaurant.venueRating
   );
 
-  const itemListings = partnerListings.filter(
-    (pl) => pl.menuItemId === item.id
+  const isOutsideDirectDelivery =
+    distanceKm !== null &&
+    distanceKm !== undefined &&
+    distanceKm > (restaurant.directDeliveryRadiusKm ?? 10);
+
+  const appListings = partnerListings.filter(
+    (pl) => pl.menuItemId === item.id && pl.platform !== "BottomUp Direct"
   );
+  const candidatePrices = [
+    ...appListings.map((l) => l.listedPriceAud),
+    ...(restaurant.directOrderAvailable && !isOutsideDirectDelivery
+      ? [item.basePriceAud]
+      : []),
+  ];
   const lowestListedPrice =
-    itemListings.length > 0
-      ? Math.min(...itemListings.map((l) => l.listedPriceAud))
+    candidatePrices.length > 0
+      ? Math.min(...candidatePrices)
       : item.basePriceAud;
 
   const hasChefUpgrade = Boolean(item.recipeUpdatedAt || activeWinBack);
@@ -162,7 +173,7 @@ export function DishCard({
             </button>
           </h3>
 
-          {/* Row 3: Venue Name · Suburb (and distance if active) */}
+          {/* Row 3: Venue Name · Suburb */}
           <div className="flex items-center gap-1 truncate text-xs text-slate-500 tabular-nums">
             <button
               type="button"
@@ -173,14 +184,6 @@ export function DishCard({
             </button>
             <span className="shrink-0">·</span>
             <span className="truncate">{restaurant.suburb}</span>
-            {distanceKm !== undefined && (
-              <>
-                <span className="shrink-0">·</span>
-                <span className="shrink-0 font-semibold text-slate-700">
-                  📍 {distanceKm.toFixed(1)} km
-                </span>
-              </>
-            )}
           </div>
 
           {/* Row 4: Max 2 unquoted sentiment tags + Price & Direct hint */}
@@ -215,8 +218,11 @@ export function DishCard({
               className="shrink-0 text-right text-xs font-bold text-slate-900 hover:text-orange-700 tabular-nums cursor-pointer"
             >
               <span>From {formatAud(lowestListedPrice)}</span>
-              {restaurant.directOrderAvailable && (
+              {restaurant.directOrderAvailable && !isOutsideDirectDelivery && (
                 <span className="text-emerald-700"> · Direct</span>
+              )}
+              {restaurant.directOrderAvailable && isOutsideDirectDelivery && (
+                <span className="text-amber-700"> · Direct Pickup</span>
               )}
             </button>
           </div>

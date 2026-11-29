@@ -68,12 +68,23 @@ export function CarouselDishCard({
     restaurant.venueRating
   );
 
-  const itemListings = partnerListings.filter(
-    (pl) => pl.menuItemId === item.id
+  const isOutsideDirectDelivery =
+    distanceKm !== null &&
+    distanceKm !== undefined &&
+    distanceKm > (restaurant.directDeliveryRadiusKm ?? 10);
+
+  const appListings = partnerListings.filter(
+    (pl) => pl.menuItemId === item.id && pl.platform !== "BottomUp Direct"
   );
+  const candidatePrices = [
+    ...appListings.map((l) => l.listedPriceAud),
+    ...(restaurant.directOrderAvailable && !isOutsideDirectDelivery
+      ? [item.basePriceAud]
+      : []),
+  ];
   const lowestListedPrice =
-    itemListings.length > 0
-      ? Math.min(...itemListings.map((l) => l.listedPriceAud))
+    candidatePrices.length > 0
+      ? Math.min(...candidatePrices)
       : item.basePriceAud;
 
   const hasChefUpgrade = Boolean(item.recipeUpdatedAt || activeWinBack);
@@ -178,8 +189,11 @@ export function CarouselDishCard({
 
             <span className="shrink-0 font-bold text-slate-900">
               {formatAud(lowestListedPrice)}
-              {restaurant.directOrderAvailable && (
+              {restaurant.directOrderAvailable && !isOutsideDirectDelivery && (
                 <span className="text-emerald-700"> · Direct</span>
+              )}
+              {restaurant.directOrderAvailable && isOutsideDirectDelivery && (
+                <span className="text-amber-700"> · Direct Pickup</span>
               )}
             </span>
           </div>

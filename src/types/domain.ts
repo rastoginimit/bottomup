@@ -485,6 +485,8 @@ export interface CreateDirectOrderInput {
   customerName: string;
   fulfillmentMode: FulfillmentMode;
   items: CartItem[];
+  dinerLat?: number;
+  dinerLng?: number;
 }
 
 export interface BottomUpDatabase {

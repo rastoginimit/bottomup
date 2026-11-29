@@ -238,6 +238,20 @@ const DIETARY_FILTER_PILLS: { tag: DietaryTag; label: string }[] = [
   { tag: "Halal", label: "Halal" },
 ];
 
+const INDIAN_CANONICAL_SLUGS = new Set([
+  "daal-makhni",
+  "butter-chicken",
+  "garlic-cheese-naan",
+  "paneer-tikka",
+  "lamb-rogan-josh",
+  "lamb-seekh",
+  "samosa-chaat",
+  "okra-fries",
+  "lamb-biryani",
+  "kingfish-puri",
+  "mango-lassi",
+]);
+
 function matchesDishQuickFilter(
   filter: QuickFilterKey,
   item: MenuItem,
@@ -245,6 +259,7 @@ function matchesDishQuickFilter(
   distanceKm: number | undefined,
   fulfillmentMode: FulfillmentMode
 ): boolean {
+  const cuisineText = venue.cuisineTypes.join(" ");
   switch (filter) {
     case "all":
       return true;
@@ -254,23 +269,27 @@ function matchesDishQuickFilter(
         "hidden-gem"
       );
     case "indian":
-      return /indian|punjabi|tandoori|dhaba|mughlai|subcontinental/i.test(
-        venue.cuisineTypes.join(" ")
+      return (
+        /indian|punjabi|tandoori|dhaba|mughlai|subcontinental/i.test(
+          cuisineText
+        ) || INDIAN_CANONICAL_SLUGS.has(item.canonicalDishSlug)
       );
     case "malaysian":
       return (
+        /malaysian|hawker|singaporean|nyonya|penang/i.test(cuisineText) ||
         item.canonicalDishSlug === "curry-laksa" ||
         item.canonicalDishSlug === "char-kway-teow"
       );
     case "pub":
       return (
+        /pub|gastropub|bistro/i.test(cuisineText) ||
         item.canonicalDishSlug === "chicken-parmigiana" ||
         item.canonicalDishSlug === "shoestring-fries" ||
-        item.canonicalDishSlug === "duck-fat-chips" ||
-        /gastropub|bistro/i.test(venue.cuisineTypes.join(" "))
+        item.canonicalDishSlug === "duck-fat-chips"
       );
     case "mexican":
       return (
+        /mexican|taqueria|latin/i.test(cuisineText) ||
         item.canonicalDishSlug === "birria-tacos" ||
         item.canonicalDishSlug === "corn-esquites"
       );
@@ -1534,15 +1553,49 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
               ) : (
                 <div className="rounded-3xl border border-slate-200/80 bg-white p-10 text-center space-y-3 shadow-xs">
                   <p className="font-editorial text-lg font-bold text-slate-900">
-                    {locationState.mode === "nearby" &&
-                    locationState.coords &&
-                    locationState.radiusKm > 0
-                      ? `No dishes within ${locationState.radiusKm} km of ${locationState.coords.label}`
+                    {locationState.mode === "nearby" && locationState.coords
+                      ? scopedDishesForCarousels.length === 0 &&
+                        locationState.radiusKm > 0
+                        ? `No dishes within ${locationState.radiusKm} km of ${locationState.coords.label}`
+                        : `No dishes match your search or active filters ${
+                            locationState.radiusKm > 0
+                              ? `within ${locationState.radiusKm} km of ${locationState.coords.label}`
+                              : `near ${locationState.coords.label}`
+                          }`
                       : "No dishes match your active filters"}
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-2">
+                    {activeQuickFilter === "direct" &&
+                      persistedCart.fulfillmentMode === "Delivery" &&
+                      scopedDishesForCarousels.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            writePersistedCart((prev) => ({
+                              ...prev,
+                              fulfillmentMode: "Pickup",
+                            }))
+                          }
+                          className="inline-flex min-h-10 items-center rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800 cursor-pointer"
+                        >
+                          Switch to Pickup Mode
+                        </button>
+                      )}
+                    {scopedDishesForCarousels.length > 0 &&
+                      (searchQuery.trim().length > 0 ||
+                        activeQuickFilter !== "all" ||
+                        sheetBadgeFilterCount > 0) && (
+                        <button
+                          type="button"
+                          onClick={clearAllFilters}
+                          className="inline-flex min-h-10 items-center rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                        >
+                          Reset Filters
+                        </button>
+                      )}
                     {locationState.mode === "nearby" &&
                       locationState.coords &&
+                      scopedDishesForCarousels.length === 0 &&
                       locationState.radiusKm > 0 &&
                       locationState.radiusKm < 25 && (
                         <button
@@ -1601,11 +1654,48 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
               ) : (
                 <div className="rounded-3xl border border-slate-200/80 bg-white p-10 text-center space-y-3 shadow-xs">
                   <p className="font-editorial text-lg font-bold text-slate-900">
-                    No venues match your search or radius
+                    {locationState.mode === "nearby" && locationState.coords
+                      ? scopedDishesForCarousels.length === 0 &&
+                        locationState.radiusKm > 0
+                        ? `No venues within ${locationState.radiusKm} km of ${locationState.coords.label}`
+                        : `No venues match your search or active filters ${
+                            locationState.radiusKm > 0
+                              ? `within ${locationState.radiusKm} km of ${locationState.coords.label}`
+                              : `near ${locationState.coords.label}`
+                          }`
+                      : "No venues match your search or active filters"}
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-2">
+                    {activeQuickFilter === "direct" &&
+                      persistedCart.fulfillmentMode === "Delivery" &&
+                      scopedDishesForCarousels.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            writePersistedCart((prev) => ({
+                              ...prev,
+                              fulfillmentMode: "Pickup",
+                            }))
+                          }
+                          className="inline-flex min-h-10 items-center rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800 cursor-pointer"
+                        >
+                          Switch to Pickup Mode
+                        </button>
+                      )}
+                    {scopedDishesForCarousels.length > 0 &&
+                      (searchQuery.trim().length > 0 ||
+                        activeQuickFilter !== "all") && (
+                        <button
+                          type="button"
+                          onClick={clearAllFilters}
+                          className="inline-flex min-h-10 items-center rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                        >
+                          Reset Filters
+                        </button>
+                      )}
                     {locationState.mode === "nearby" &&
                       locationState.coords &&
+                      scopedDishesForCarousels.length === 0 &&
                       locationState.radiusKm > 0 &&
                       locationState.radiusKm < 25 && (
                         <button
@@ -2181,6 +2271,7 @@ export function BottomUpExplorer({ initialData }: BottomUpExplorerProps) {
               legs={handoffState.legs}
               strategyTitle={handoffState.strategyTitle}
               sessionUser={sessionUser}
+              dinerCoords={locationState.coords}
               onRequireDinerAuth={(resumeOrder) => {
                 setPendingDinerAuthState({
                   message:

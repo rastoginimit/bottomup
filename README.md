@@ -33,7 +33,7 @@ npm run dev
 
 Open **[http://localhost:3000](http://localhost:3000)**.
 
-- **Zero-Config Local Persistence**: Out of the box, BottomUp automatically seeds and persists all reads and mutations to `/data/db.json` (`schemaVersion: 5`, non-destructively upgraded from v4 if present) via `src/lib/db/seed.ts`.
+- **Zero-Config Local Persistence**: Out of the box, BottomUp automatically seeds and persists all reads and mutations to `/data/db.json` (`schemaVersion: 6`, non-destructively upgraded from v4/v5 while preserving user-added reviews) via `src/lib/db/seed.ts`.
 - **Verify Lint & Production Build**:
   ```bash
   npm run lint
@@ -76,9 +76,10 @@ All 5 seed accounts use password **`BottomUp2026!`** hashed with `scrypt` (`N=16
 ## Cloud Deployment & Non-Destructive Supabase Upgrade
 
 ### Option A — Upgrading an Existing Live Supabase Database (Zero Data Loss)
-If your Supabase project already has v1 tables and live reviews:
+If your Supabase project already has v1/v2 tables and live reviews:
 1. Open **Supabase SQL Editor → New Query**.
-2. Paste and run **[`supabase/migrations/002_auth_and_seed_users.sql`](./supabase/migrations/002_auth_and_seed_users.sql)** (contains zero `DROP TABLE` / `DELETE` / `TRUNCATE` statements — safely adds `public.app_users`, `dish_reviews.reviewer_user_id`, the 5 seed users, and hardened `service_role` RLS policies).
+2. Paste and run **[`supabase/migrations/002_auth_and_seed_users.sql`](./supabase/migrations/002_auth_and_seed_users.sql)** (adds `public.app_users`, `dish_reviews.reviewer_user_id`, the 5 seed users, and hardened `service_role` RLS policies).
+3. Paste and run **[`supabase/migrations/003_delivery_radius_and_photos.sql`](./supabase/migrations/003_delivery_radius_and_photos.sql)** (non-destructively adds `restaurants.hero_image_url`, `restaurants.direct_delivery_radius_km`, and `menu_items.is_featured`, and populates all 11 venue hero photos + delivery radii and all 48 dish photos without touching `dish_reviews`).
 
 ### Option B — Fresh Supabase Install
 1. Paste and run **[`supabase/schema.sql`](./supabase/schema.sql)** in Supabase SQL Editor.

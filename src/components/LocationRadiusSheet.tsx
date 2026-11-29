@@ -24,6 +24,7 @@ export interface SuburbPinPreset {
   lat: number;
   lng: number;
   zoneHint: string;
+  isOuterSuburb?: boolean;
 }
 
 export const MELBOURNE_TEST_PINS: SuburbPinPreset[] = [
@@ -33,7 +34,7 @@ export const MELBOURNE_TEST_PINS: SuburbPinPreset[] = [
     city: "Melbourne",
     lat: -37.8136,
     lng: 144.9631,
-    zoneHint: "In-zone",
+    zoneHint: "Inner City",
   },
   {
     id: "melb-fitzroy",
@@ -41,7 +42,7 @@ export const MELBOURNE_TEST_PINS: SuburbPinPreset[] = [
     city: "Melbourne",
     lat: -37.7984,
     lng: 144.9786,
-    zoneHint: "In-zone",
+    zoneHint: "Inner North",
   },
   {
     id: "melb-south-yarra",
@@ -49,7 +50,7 @@ export const MELBOURNE_TEST_PINS: SuburbPinPreset[] = [
     city: "Melbourne",
     lat: -37.8389,
     lng: 144.9924,
-    zoneHint: "In-zone",
+    zoneHint: "Inner South-East",
   },
   {
     id: "melb-clayton",
@@ -57,7 +58,8 @@ export const MELBOURNE_TEST_PINS: SuburbPinPreset[] = [
     city: "Melbourne",
     lat: -37.9246,
     lng: 145.1203,
-    zoneHint: "Out-of-zone test",
+    zoneHint: "Outer Suburb · 18 km SE",
+    isOuterSuburb: true,
   },
 ];
 
@@ -68,7 +70,7 @@ export const SYDNEY_TEST_PINS: SuburbPinPreset[] = [
     city: "Sydney",
     lat: -33.8861,
     lng: 151.2111,
-    zoneHint: "In-zone",
+    zoneHint: "Inner East",
   },
   {
     id: "syd-glebe",
@@ -76,7 +78,7 @@ export const SYDNEY_TEST_PINS: SuburbPinPreset[] = [
     city: "Sydney",
     lat: -33.8794,
     lng: 151.1869,
-    zoneHint: "In-zone",
+    zoneHint: "Inner West",
   },
   {
     id: "syd-newtown",
@@ -84,7 +86,7 @@ export const SYDNEY_TEST_PINS: SuburbPinPreset[] = [
     city: "Sydney",
     lat: -33.8968,
     lng: 151.1793,
-    zoneHint: "In-zone",
+    zoneHint: "Inner West",
   },
   {
     id: "syd-parramatta",
@@ -92,7 +94,8 @@ export const SYDNEY_TEST_PINS: SuburbPinPreset[] = [
     city: "Sydney",
     lat: -33.8151,
     lng: 151.0011,
-    zoneHint: "Out-of-zone test",
+    zoneHint: "Outer Suburb · 20 km W",
+    isOuterSuburb: true,
   },
 ];
 
@@ -144,7 +147,7 @@ export function LocationRadiusSheet({
 
     if (typeof window === "undefined" || !("geolocation" in navigator)) {
       setGpsHelperNotice(
-        "Browser geolocation isn't available on this device. Tap any 1-tap Sydney or Melbourne suburb pin below to test Nearby radius & Direct Delivery zones!"
+        "Browser geolocation isn't available on this device. Choose any Sydney or Melbourne suburb below to browse nearby dishes!"
       );
       return;
     }
@@ -167,6 +170,7 @@ export function LocationRadiusSheet({
         }
 
         if (closestVenue && minDistanceKm <= 50) {
+          const radiusToUse = locationState.radiusKm;
           onChangeLocation({
             mode: "nearby",
             city: closestVenue.city,
@@ -176,7 +180,7 @@ export function LocationRadiusSheet({
               label: `Near Me (${closestVenue.city})`,
               source: "gps",
             },
-            radiusKm: activeRadiusKm > 0 ? activeRadiusKm : 10,
+            radiusKm: radiusToUse,
           });
           onClose();
         } else {
@@ -184,14 +188,14 @@ export function LocationRadiusSheet({
             ? `${Math.round(minDistanceKm).toLocaleString()} km`
             : "outside 50 km";
           setGpsHelperNotice(
-            `Your live GPS is ~${roundedDist} from our Sydney & Melbourne kitchens. Pick a 1-tap Sydney or Melbourne test pin below to explore live distances & delivery zones!`
+            `You're currently ~${roundedDist} from our Sydney & Melbourne kitchens. Pick a Sydney or Melbourne suburb below to explore local distances & delivery zones!`
           );
         }
       },
       () => {
         setLocatingGps(false);
         setGpsHelperNotice(
-          "Location permission wasn't granted or timed out. No worries — pick any 1-tap Melbourne or Sydney suburb pin below to test Nearby radius filtering!"
+          "Location access wasn't granted or timed out. Choose any Melbourne or Sydney suburb below to browse nearby dishes!"
         );
       },
       {
@@ -204,8 +208,7 @@ export function LocationRadiusSheet({
 
   const handleSelectSuburbPin = (pin: SuburbPinPreset, closeAfter = true) => {
     setGpsHelperNotice(null);
-    const radiusToUse =
-      locationState.mode === "nearby" ? locationState.radiusKm : 10;
+    const radiusToUse = locationState.radiusKm;
     onChangeLocation({
       mode: "nearby",
       city: pin.city,
@@ -223,18 +226,10 @@ export function LocationRadiusSheet({
   };
 
   const handleSelectRadiusPill = (nextRadiusKm: number) => {
-    if (locationState.mode === "nearby" && locationState.coords) {
-      onChangeLocation({
-        ...locationState,
-        radiusKm: nextRadiusKm,
-      });
-    } else {
-      // Pre-set preferred radius so the next GPS or Suburb tap uses it
-      onChangeLocation({
-        ...locationState,
-        radiusKm: nextRadiusKm,
-      });
-    }
+    onChangeLocation({
+      ...locationState,
+      radiusKm: nextRadiusKm,
+    });
   };
 
   return (
@@ -295,18 +290,21 @@ export function LocationRadiusSheet({
               <p className="leading-relaxed font-medium">{gpsHelperNotice}</p>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {[MELBOURNE_TEST_PINS[0], SYDNEY_TEST_PINS[0], SYDNEY_TEST_PINS[1], MELBOURNE_TEST_PINS[1]].map(
-                (quickPin) => (
-                  <button
-                    key={quickPin.id}
-                    type="button"
-                    onClick={() => handleSelectSuburbPin(quickPin, true)}
-                    className="rounded-full border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-900 hover:bg-amber-100/60 cursor-pointer"
-                  >
-                    📍 Try {quickPin.label}
-                  </button>
-                )
-              )}
+              {[
+                MELBOURNE_TEST_PINS[0],
+                SYDNEY_TEST_PINS[0],
+                SYDNEY_TEST_PINS[1],
+                MELBOURNE_TEST_PINS[1],
+              ].map((quickPin) => (
+                <button
+                  key={quickPin.id}
+                  type="button"
+                  onClick={() => handleSelectSuburbPin(quickPin, true)}
+                  className="rounded-full border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-900 hover:bg-amber-100/60 cursor-pointer"
+                >
+                  📍 {quickPin.label}
+                </button>
+              ))}
             </div>
           </div>
         )}
@@ -359,9 +357,9 @@ export function LocationRadiusSheet({
             nearbyVenueMatches === 0 && (
               <p className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] font-medium text-amber-950">
                 0 venues within {activeRadiusKm} km of{" "}
-                <strong>{locationState.coords.label}</strong>. Tap{" "}
-                <strong>25 km</strong> or <strong>Any</strong> above to inspect
-                out-of-zone Direct Delivery cutoffs!
+                <strong>{locationState.coords.label}</strong>. Select{" "}
+                <strong>25 km</strong> or <strong>Any</strong> above to browse
+                wider metro kitchens and Pickup options.
               </p>
             )}
         </div>
@@ -438,12 +436,12 @@ export function LocationRadiusSheet({
           </div>
         </div>
 
-        {/* 4. 1-Tap Suburb Test Pins (In-Zone <=10km & Out-of-Zone >10km) */}
+        {/* 4. Quick Suburb Presets */}
         <div className="space-y-3 pt-1 border-t border-slate-100">
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
               <Compass className="h-3.5 w-3.5 text-orange-600" />
-              1-Tap Suburb Pins (Desktop &amp; Zone Testing)
+              Quick Suburb Presets
             </span>
           </div>
 
@@ -457,12 +455,13 @@ export function LocationRadiusSheet({
                 const selected =
                   locationState.mode === "nearby" &&
                   locationState.coords?.label === pin.label;
-                const isOutTest = pin.zoneHint.includes("Out");
                 return (
                   <button
                     key={pin.id}
                     type="button"
-                    onClick={() => handleSelectSuburbPin(pin, !isOutTest)}
+                    onClick={() =>
+                      handleSelectSuburbPin(pin, !pin.isOuterSuburb)
+                    }
                     className={`flex min-h-11 items-center justify-between gap-1.5 rounded-xl border px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
                       selected
                         ? "border-emerald-600 bg-emerald-50/70 text-slate-900 font-extrabold"
@@ -497,12 +496,13 @@ export function LocationRadiusSheet({
                 const selected =
                   locationState.mode === "nearby" &&
                   locationState.coords?.label === pin.label;
-                const isOutTest = pin.zoneHint.includes("Out");
                 return (
                   <button
                     key={pin.id}
                     type="button"
-                    onClick={() => handleSelectSuburbPin(pin, !isOutTest)}
+                    onClick={() =>
+                      handleSelectSuburbPin(pin, !pin.isOuterSuburb)
+                    }
                     className={`flex min-h-11 items-center justify-between gap-1.5 rounded-xl border px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
                       selected
                         ? "border-emerald-600 bg-emerald-50/70 text-slate-900 font-extrabold"
@@ -533,7 +533,8 @@ export function LocationRadiusSheet({
           onClick={onClose}
           className="flex min-h-11 w-full items-center justify-center rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-slate-800 transition-colors cursor-pointer"
         >
-          Apply Location{locationState.coords ? ` (${locationState.coords.label})` : ""}
+          Apply Location
+          {locationState.coords ? ` (${locationState.coords.label})` : ""}
         </button>
       </div>
     </BottomSheet>

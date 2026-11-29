@@ -26,6 +26,7 @@ interface OrderHandoffModalProps {
   legs: VenuePlatformLeg[] | null;
   strategyTitle: string;
   sessionUser: PublicSessionUser | null;
+  dinerCoords?: { lat: number; lng: number } | null;
   onRequireDinerAuth: (onAuthenticatedDiner: () => void) => void;
   onClose: () => void;
   onDirectOrderPlaced: (order: DirectOrderRecord) => void;
@@ -36,6 +37,7 @@ export function OrderHandoffModal({
   legs,
   strategyTitle,
   sessionUser,
+  dinerCoords,
   onRequireDinerAuth,
   onClose,
   onDirectOrderPlaced,
@@ -162,6 +164,9 @@ export function OrderHandoffModal({
             menuItemId: l.menuItem.id,
             quantity: l.quantity,
           })),
+          ...(dinerCoords
+            ? { dinerLat: dinerCoords.lat, dinerLng: dinerCoords.lng }
+            : {}),
         }),
       });
       const payload = await res.json();

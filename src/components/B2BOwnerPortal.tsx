@@ -209,7 +209,27 @@ function DirectConfigForm({
             max={19.9}
             step={0.1}
             value={directDeliveryFlatFeeAud}
-            onChange={(e) => setDirectDeliveryFlatFeeAud(e.target.value)}
+            onChange={(e) => {
+              const nextRaw = e.target.value;
+              setDirectDeliveryFlatFeeAud(nextRaw);
+              const parsed = Number(nextRaw);
+              if (
+                nextRaw.trim() !== "" &&
+                Number.isFinite(parsed) &&
+                parsed >= 0 &&
+                parsed <= 19.9
+              ) {
+                setDirectPromoNote((prev) =>
+                  /^0% Menu Markup · \$0 Pickup or \$[0-9]+(?:\.[0-9]{1,2})? Flat Kitchen Courier$/.test(
+                    prev
+                  )
+                    ? `0% Menu Markup · $0 Pickup or $${parsed.toFixed(
+                        2
+                      )} Flat Kitchen Courier`
+                    : prev
+                );
+              }
+            }}
             className="w-full min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-base sm:text-sm font-bold text-white tabular-nums focus:outline-2 focus:outline-emerald-400"
           />
         </div>

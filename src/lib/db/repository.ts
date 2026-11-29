@@ -5,6 +5,7 @@ import {
 } from "@/lib/cart-optimizer";
 import {
   computeParadoxMetrics,
+  haversineDistanceKm,
   recalculateMenuItemAggregates,
   roundToCents,
   roundToOneDecimal,
@@ -923,6 +924,32 @@ export async function createDirectOrder(
     aggregatedQtyById.entries()
   ).map(([menuItemId, quantity]) => ({ menuItemId, quantity }));
 
+  let validatedDinerCoords: { lat: number; lng: number } | null = null;
+  const hasDinerLat = input.dinerLat !== undefined && input.dinerLat !== null;
+  const hasDinerLng = input.dinerLng !== undefined && input.dinerLng !== null;
+  if (hasDinerLat || hasDinerLng) {
+    const lat = Number(input.dinerLat);
+    const lng = Number(input.dinerLng);
+    if (
+      !hasDinerLat ||
+      !hasDinerLng ||
+      typeof input.dinerLat === "boolean" ||
+      typeof input.dinerLng === "boolean" ||
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      lat < -90 ||
+      lat > 90 ||
+      lng < -180 ||
+      lng > 180
+    ) {
+      throw new ValidationError(
+        "Both dinerLat (-90..90) and dinerLng (-180..180) must be valid finite numbers when provided.",
+        400
+      );
+    }
+    validatedDinerCoords = { lat, lng };
+  }
+
   const db = await readLocalJsonDb();
 
   const venue = db.restaurants.find((r) => r.id === input.restaurantId);
@@ -935,6 +962,24 @@ export async function createDirectOrder(
       `${venue.name} has not enabled BottomUp Direct ordering yet.`,
       400
     );
+  }
+
+  if (input.fulfillmentMode === "Delivery" && validatedDinerCoords) {
+    const maxDirectRadiusKm = venue.directDeliveryRadiusKm ?? 10;
+    const distanceKm = haversineDistanceKm(
+      validatedDinerCoords.lat,
+      validatedDinerCoords.lng,
+      venue.lat,
+      venue.lng
+    );
+    if (distanceKm > maxDirectRadiusKm) {
+      throw new ValidationError(
+        `Outside ${maxDirectRadiusKm}km venue delivery zone (${distanceKm.toFixed(
+          1
+        )}km away) — Switch to Pickup or Partner App.`,
+        400
+      );
+    }
   }
 
   const menuItemMap = new Map(db.menuItems.map((m) => [m.id, m]));
@@ -958,7 +1003,9 @@ export async function createDirectOrder(
     menuItemMap,
     venueListings,
     "BottomUp Direct",
-    input.fulfillmentMode
+    input.fulfillmentMode,
+    false,
+    validatedDinerCoords
   );
 
   if (!directLeg) {
